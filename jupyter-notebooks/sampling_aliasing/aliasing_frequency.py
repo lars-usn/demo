@@ -118,6 +118,21 @@ class FrequencyAliasSignal:
             [[[xi, base], [xi, yi]] for xi, yi in zip(x, y)]
         )
 
+    def _display_stem_plot(self, graph, display=True):
+        """Update values on a stem-plot.
+
+        Parameters
+        ----------
+        graph : StemContainer
+            Plot values returned from stem-command
+        display : bool
+            Display stem plot graph
+        """
+        markerline, stemlines, baseline = graph
+        markerline.set_visible(display)
+        stemlines.set_visible(display)
+        baseline.set_visible(display)
+
     def update_graphs(self):
         """Update values of continuous plots."""
         for graph in self.graphs["continuous"][:2]:

@@ -37,17 +37,16 @@ class MultipleAliasSignal:
         self.sample_rate = 1  # Sample rate
 
         self.alias_number = 0  # Alias frequencies
-        self.n_t = 1000  # Number of point in time vectors
-        self.t_max = 20 / self.sample_rate  # Length of time axis
+        self.t_max = 20  # Length of time axis
 
-        self.display_original = True
-        self.display_sampled = False
+        self.display_alias = True
+        self.display_sampled = True
 
         self.fig, self.axis, self.graphs = self._initialise_graphs()
         self.update_continuous()
         self.update_sampled()
         if create_widgets:
-            self.widget = self._create_widgets()
+            self.widget_layout = self._create_widgets()
 
     # -----------------------------------------------------------
     # Calculations
@@ -131,15 +130,35 @@ class MultipleAliasSignal:
         """
         markerline, stemlines, baseline = graph
 
-        baseline.set_data(x, base * np.ones_like(y))
+        baseline.set_data(
+            [x[0], x[-1]],
+            [base, base],
+        )
+
         markerline.set_data(x, y)
         stemlines.set_segments(
             [[[xi, base], [xi, yi]] for xi, yi in zip(x, y)]
         )
 
+    def _display_stem_plot(self, graph, display=True):
+        """Update values on a stem-plot.
+
+        Parameters
+        ----------
+        graph : StemContainer
+            Plot values returned from stem-command
+        display : bool
+            Display stem plot graph
+        """
+        markerline, stemlines, baseline = graph
+        markerline.set_visible(display)
+        stemlines.set_visible(display)
+        baseline.set_visible(display)
+
     def update_continuous(self):
         """Update values of continuous plot."""
-        self.graphs["continuous"].set_data(self.ti, self.original)
+        self.graphs["continuous"].set_data(self.ti, self.alias)
+        self.axis.set_title(f"Frequency = {self.alias_frequency:.2f}")
         self.fig.canvas.draw_idle()
 
     def update_sampled(self):
@@ -161,10 +180,12 @@ class MultipleAliasSignal:
         """Update sample rate from widget."""
         self.sample_rate = change["new"]
         self.update_sampled()
+        self.update_continuous()
 
     def _alias_number_change_callback(self, change):
         """Update sample rate from widget."""
         self.alias_number = change["new"]
+        self.update_sampled()
         self.update_continuous()
 
     def _frequency_change_callback(self, change):
@@ -180,15 +201,18 @@ class MultipleAliasSignal:
         self.update_continuous()
 
     def _show_curve_callback(self, change):
-        """Show or hide the original signal."""
-        self.display_original = change["new"]
-        self.graphs["continuous"].set_visible(self.display_original)
+        """Show or hide a continuous curve through the samples."""
+        self.display_alias = change["new"]
+        self.graphs["continuous"].set_visible(self.display_alias)
         self.fig.canvas.draw_idle()
 
     def _show_samples_callback(self, change):
         """Show or hide the samples."""
         self.display_sampled = change["new"]
-        self.graphs["sampled"].set_visible(self.display_sampled)
+        self._display_stem_plot(
+            graph=self.graphs["sampled"],
+            display=self.display_sampled,
+        )
         self.fig.canvas.draw_idle()
 
     # Widget definitions
@@ -211,7 +235,7 @@ class MultipleAliasSignal:
         }
 
         # Individual widgats
-        sample_rate_widget = widgets.FloatText(
+        sample_rate_widget = widgets.BoundedFloatText(
             min=0.1,
             max=4,
             value=self.sample_rate,
@@ -226,8 +250,10 @@ class MultipleAliasSignal:
             names="value",
         )
 
-        alias_number_widget = widgets.IntText(
+        alias_number_widget = widgets.BoundedIntText(
             value=0,
+            min=-10,
+            max=10,
             description="Alias number",
             **text_layout,
         )
@@ -237,10 +263,10 @@ class MultipleAliasSignal:
             names="value",
         )
 
-        frequency_widget = widgets.FloatText(
+        frequency_widget = widgets.BoundedFloatText(
             min=0.1,
             max=2,
-            value=0.3,
+            value=self.frequency,
             step=0.1,
             description="Frequency [Hz]",
             readout_format=".1f",
@@ -252,7 +278,7 @@ class MultipleAliasSignal:
             names="value",
         )
 
-        phase_widget = widgets.FloatText(
+        phase_widget = widgets.BoundedFloatText(
             min=-180,
             max=180,
             value=np.degrees(self.phase),
@@ -268,7 +294,7 @@ class MultipleAliasSignal:
         )
 
         show_curve_widget = widgets.Checkbox(
-            value=self.display_original,
+            value=self.display_alias,
             description="Display curve",
             **checkbox_layout,
         )

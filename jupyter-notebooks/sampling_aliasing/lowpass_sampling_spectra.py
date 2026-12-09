@@ -20,9 +20,13 @@ class SampledSpectra:
     """
 
     def __init__(self, initialise_graphs=True, initialise_widgets=True):
-        self.f_max = 2.2  # Max. frequency to plot
-        self.bandwidth = 0.40  # Relative bandwidth
+
+        # Fixed parameters
         self.n_samples = 1001
+        self.f_max = 2.2  # Max. frequency to plot
+        f_int = int(np.ceil(2 * self.f_max))
+
+        self.frequency_span = np.arange(-f_int, f_int + 1)
 
         self.frequency, self.df = np.linspace(
             -self.f_max,
@@ -31,37 +35,50 @@ class SampledSpectra:
             retstep=True,
         )
 
-        self.include_ref = False
+        # Changed during runtime
+        self.bandwidth = 0.40  # Relative bandwidth
         self.f_ref = 0.25  # Reference fraquency, for marker
-
-        self.white_noise_level = 0.05
-        self.include_anti_alias = False
-        self.include_noise = False
         self.f_noise = 1.2  # Noise peak
         self.df_noise = 0.005  # Width of noise peak
+        self.white_noise_level = 0.02
         self.n_max = 0.7  # Height of noise peak
 
+        self.include_ref = False
+        self.include_anti_alias = False
+        self.include_noise = False
+
+        # Initialise display
         if initialise_graphs:
             self.ax = self.initialise_graphs()
         if initialise_widgets:
             self.widget = self._create_widgets()
 
-    def f_span(self):
-        """Find frequencies where to repeat spectrum."""
-        f_int = int(np.ceil(2 * self.f_max))
-        return np.arange(-f_int, f_int + 1)
+    def f_marker(self, f_mark, x):
+        """Mark a selected frequency and its aliases.
 
-    def f_marker(self, f_ref, x):
-        """Mark a selected frequency and its replica."""
-        f = f_ref + self.f_span()  # Vector of equal frequencies
+        Parameters
+        ----------
+        f_mark: float
+            Frequency to show aliases of
+        x: array_like
+            Input x-vector
 
-        n = np.abs(self.frequency - f_ref).argmin()
-        x = x[n] * np.ones_like(f)  # Value at reference frequencies
+        Returns
+        -------
+        f: array_like
+            Marked frequency with aliases
+        x: array_like
+            One at marked frequencies, zero elsewhere
+        """
+        f = f_mark + self.frequency_span  # Vector of equal frequencies
 
-        return [f, x]
+        idx = np.abs(self.frequency - f_mark).argmin()
+        x = x[idx] * np.ones_like(f)  # Value at reference frequencies
+
+        return f, x
 
     def signal(self, f):
-        """Define continous signal."""
+        """Define continous signal spectrum."""
         if np.isscalar(f):
             f = np.array([f])
 
@@ -72,7 +89,10 @@ class SampledSpectra:
         return s
 
     def white_noise(self):
-        """Define white noise to add to spectrum."""
+        """Define white noise to add to spectrum.
+
+        Symmetric around zero frequency
+        """
         rng = np.random.default_rng()
 
         m = int(np.floor(self.n_samples / 2))
@@ -85,7 +105,10 @@ class SampledSpectra:
         return self.white_noise_level * x
 
     def noise(self):
-        """Define noise peak."""
+        """Define noise peak.
+
+        Symmetric around zero frequency
+        """
         n0 = np.abs(self.frequency).argmin()  # Index of f=0
         n = np.where(abs(self.frequency - self.f_noise) < self.df_noise)
         xn = np.zeros_like(self.frequency)
@@ -97,7 +120,7 @@ class SampledSpectra:
         return xn
 
     def anti_alias(self, f):
-        """Define continous signal."""
+        """Response of perfect anti-aliasing filter."""
         if np.isscalar(f):
             f = np.array([f])
 
@@ -107,50 +130,56 @@ class SampledSpectra:
 
         return s
 
-    def xc(self):
+    def spectrum_continuous(self):
         """Spectrum of original, continous signal."""
-        x = self.signal(self.frequency)
+        s = self.signal(self.frequency)
         if self.include_noise:
-            x += self.noise()
+            s += self.noise()
         if self.white_noise_level > 0:
-            x += self.white_noise()
+            s += self.white_noise()
 
-        return x
+        return s
 
-    def x_aaf(self):
-        """Spectrum before sampling."""
+    def spectrum_filtered(self):
+        """Spectrum after filter, before sampling."""
         x = self.x0()
         if self.include_anti_alias:
             x *= self.anti_alias(self.frequency)
         return x
 
-    def xr(self):
+    def spectrum_repeated(self):
         """Repeat spectra with sample rate."""
-        xr = np.zeros_like(self.frequency)
-        xr = np.tile(xr, (len(self.f_span()), 1))
-        ns = 1 / self.df  # Index of sample rate
 
-        x0 = self.xc()
+        # Continuous signal, with anti-aliasing filter
+        s_cont = self.spectrum_continuous()
         if self.include_anti_alias:
-            xc = x0 * self.anti_alias(self.frequency)
+            s_filt = s_cont * self.anti_alias(self.frequency)
         else:
-            xc = x0
+            s_filt = s_cont
 
-        n = len(x0)
-        for k, f_n in enumerate(self.f_span()):
-            dn = int(ns * f_n)
+        # Repeated spectrum after sampling
+        s_repeated = np.zeros_like(self.frequency)
+        s_repeated = np.tile(s_repeated, (len(self.frequency_span), 1))
+        idx_s = 1 / self.df  # Index of sample rate
+
+        n = len(s_cont)
+        for k, f_n in enumerate(self.frequency_span):
+            dn = int(idx_s * f_n)
             if f_n > 0:
                 if dn < n and dn > 0:
-                    xr[k][dn:] = xc[:-dn]
+                    s_repeated[k][dn:] = s_filt[:-dn]
             elif f_n < 0:
                 if n + dn < n and n + dn > 0:
-                    xr[k][: n + dn] = xc[-dn:]
+                    s_repeated[k][: n + dn] = s_filt[-dn:]
 
-        return xr, xc, x0
+        return s_repeated, s_filt, s_cont
 
     def xs(self):
         """Sum signals."""
-        return np.sum(self.xr(), axis=0) + self.xc()
+        return (
+            np.sum(self.spectrum_repeated(), axis=0)
+            + self.spectrum_continuous()
+        )
 
     def initialise_graphs(self):
         """Initialise graphs for spectra."""
@@ -165,7 +194,7 @@ class SampledSpectra:
         ax = fig.subplots(n_subplots, 1, sharex=True)
 
         for axn in ax:
-            for f_n in self.f_span():
+            for f_n in self.frequency_span:
                 axn.axvline(x=f_n, color="gray", linestyle=":")
                 axn.axvspan(-1 / 2, 1 / 2, alpha=0.02, color="green")
                 # axn.axvspan(-self.f_max, -1/2, alpha=0.02, color='red')
@@ -190,10 +219,10 @@ class SampledSpectra:
 
         # Lines marking multiples of sampling rate
         for axn in self.ax:
-            for f_n in self.f_span():
+            for f_n in self.frequency_span:
                 axn.axvline(x=f_n, color="gray", linestyle=":")
 
-        xr, xc, x0 = self.xr()
+        xr, xc, x0 = self.spectrum_repeated()
 
         # Original continous spectrum
         self.ax[0].plot(self.frequency, xc, "C0")

@@ -69,7 +69,7 @@ class SampledSpectra:
         self.bandwidth = 0.40  # Relative bandwidth
         self.f_ref = 0.25  # Reference fraquency, for marker
         self.f_noise = 1.2  # Noise peak
-        self.df_noise = 0.02  # Width of noise peak
+        self.df_noise = 0.10  # Width of noise peak
         self.white_noise_level = 0.02
         self.n_max = 0.7  # Height of noise peak
 
@@ -137,43 +137,57 @@ class SampledSpectra:
         r = np.abs(rng.standard_normal(n_positive))
 
         noise = np.zeros(self.n_samples)
-        noise[:n_positive] = r
-        noise[-n_positive:] = r[::-1]
+        noise[:n_positive] = r[::-1]
+        noise[-n_positive:] = r
 
         return self.white_noise_level * noise
 
-    # @property
-    # def noise_peak(self):
-    #     """Define noise peak."""
-    #     noise = np.zeros_like(self.frequency)
-
-    #     for f_center in (-self.f_noise, self.f_noise):
-    #         f_diff = self.frequency - f_center
-    #         idx = np.abs(f_diff) < self.df_noise
-
-    #         noise[idx] += (
-    #             self.n_max / 2 * (1 + np.cos(pi * f_diff[idx] / self.df_noise))
-    #         )
-
-    #     return noise
-
     @property
     def noise_peak(self):
-        """Define noise peak.
+        """Define noise peak."""
 
-        Symmetric around zero frequency
-        """
-        idx_f0 = np.abs(self.frequency).argmin()  # Index of f=0
-        idx_range = np.where(
-            abs(self.frequency - self.f_noise) < self.df_noise
+        f_diff = self.frequency - self.f_noise
+        n_positive = int(np.floor(self.n_samples / 2))
+        f_diff = f_diff[n_positive:]
+        print(f_diff)
+        idx = np.abs(f_diff) < self.df_noise
+
+        noise_pos = np.zeros_like(self.frequency)
+        noise_pos[idx] += (
+            self.n_max / 2 * (1 + np.sin(pi * f_diff[idx] / self.df_noise))
         )
+
+        idx_positive = int(np.floor(self.n_samples / 2))
         noise = np.zeros_like(self.frequency)
 
-        # Create cosine-shaped peak around noise frequency
-        f_diff = self.frequency[idx_range] - self.f_noise
-        noise[idx_range] = (
-            self.n_max / 2 * (np.cos(pi / self.df_noise * f_diff) + 1)
-        )
+        print(len(noise))
+        print(len(noise_pos))
+
+        print(len(noise[:idx_positive]))
+        print(len(noise[-idx_positive:]))
+
+        noise[:idx_positive] = noise_pos
+        noise[-idx_positive:] = noise_pos[::-1]
+
+        return noise
+
+        # @property
+        # def noise_peak(self):
+        #     """Define noise peak.
+
+        #     Symmetric around zero frequency
+        #     """
+        #     idx_f0 = np.abs(self.frequency).argmin()  # Index of f=0
+        #     idx_range = np.where(
+        #         abs(self.frequency - self.f_noise) < self.df_noise
+        #     )
+        #     noise = np.zeros_like(self.frequency)
+
+        #     # Create cosine-shaped peak around noise frequency
+        #     f_diff = self.frequency[idx_range] - self.f_noise
+        #     noise[idx_range] = (
+        #         self.n_max / 2 * (np.cos(pi / self.df_noise * f_diff) + 1)
+        #     )
 
         # Add mirrored copy at negative frequencies
         noise[2 * idx_f0 - idx_range] = np.flip(noise[idx_range])

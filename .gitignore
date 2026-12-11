@@ -14,3 +14,4 @@ jupyter-notebooks/filters_convolution/.ipynb_checkpoints/fir_design_demo-checkpo
 *.ipynb
 jupyter-notebooks/sampling_aliasing/.ipynb_checkpoints/sampling-checkpoint.py
 jupyter-notebooks/sampling_aliasing/.ipynb_checkpoints/aliasing_frequency-checkpoint.py
+jupyter-notebooks/sampling_aliasing/.ipynb_checkpoints/lowpass_sampling_spectra-checkpoint.py

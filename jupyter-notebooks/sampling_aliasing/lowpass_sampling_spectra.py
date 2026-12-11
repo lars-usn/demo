@@ -510,9 +510,9 @@ class SampledSpectra:
             ]
         )
 
-        left_col.layout = widgets.Layout(width="500px")
-        right_col.layout = widgets.Layout(width="500px")
-        checkbox_col.layout = widgets.Layout(width="500px")
+        left_col.layout = widgets.Layout(width="35%")
+        right_col.layout = widgets.Layout(width="35%")
+        checkbox_col.layout = widgets.Layout(width="30%")
 
         widget_layout = widgets.HBox(
             [
@@ -521,7 +521,7 @@ class SampledSpectra:
                 checkbox_col,
             ],
             layout=widgets.Layout(
-                width="80%",
+                width="95%",
                 display="flex",
                 gap="20px",
                 align_items="flex-start",

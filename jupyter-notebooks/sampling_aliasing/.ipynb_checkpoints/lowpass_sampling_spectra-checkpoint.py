@@ -8,6 +8,7 @@ import ipywidgets as widgets
 COLORS = {
     "original": "C0",
     "alias": "C1",
+    "reference": "C5",
     "nyquist": "#DCE8D5",
 }
 
@@ -16,6 +17,12 @@ LINEFORMATS = {
         "linestyle": ":",
         "linewidth": 1.0,
         "color": COLORS["original"],
+    },
+    "reference": {
+        "linestyle": ":",
+        "linewidth": 1.0,
+        "marker": "o",
+        "color": COLORS["reference"],
     },
     "filtered": {
         "linestyle": "-",
@@ -33,19 +40,6 @@ LINEFORMATS = {
         "color": "grey",
     },
 }
-AREAFORMATS = {
-    "nyquistrange": {
-        "color": COLORS["nyquist"],
-    }
-}
-
-
-class WidgetLayout:
-    """Container for widgets and layout."""
-
-    def __init__(self, layout, widget):
-        self.layout = layout
-        self.widget = widget
 
 
 class SampledSpectra:
@@ -53,7 +47,7 @@ class SampledSpectra:
     Demonstation of aliasing as overlaping spectra in the frequency domain.
     """
 
-    def __init__(self, initialise_graphs=True, initialise_widgets=True):
+    def __init__(self, initialise_widgets=True):
 
         # Fixed parameters
         self.n_samples = 1001
@@ -69,33 +63,34 @@ class SampledSpectra:
             self.n_samples,
             retstep=True,
         )
-        self.idx_nyquist = np.where(abs(self.frequency) < 0.5)
+        self.mask_nyquist = np.abs(self.frequency) < 0.5
 
         # Changed during runtime
         self.bandwidth = 0.40  # Relative bandwidth
         self.f_ref = 0.25  # Reference fraquency, for marker
         self.f_noise = 1.2  # Noise peak
-        self.df_noise = 0.02  # Width of noise peak
+        self.noise_peak_width = 0.02  # Width of noise peak
         self.white_noise_level = 0.02
-        self.n_max = 0.7  # Height of noise peak
+        self.noise_peak_amplitude = 0.7  # Height of noise peak
 
         self.include_ref = False
         self.include_anti_alias = False
         self.include_noise = False
 
-        # Initialise display
-        if initialise_graphs:
-            self.fig, self.axes, self.graphs = self.initialise_graphs()
-        if initialise_widgets:
-            self.widget = self._create_widgets()
+        self.rng = np.random.default_rng(42)
+        self.noise_samples = self.rng.standard_normal(self.n_samples // 2)
 
-    def f_marker(self, f_ref, spectrum):
+        # Initialise display
+        self.fig, self.axes, self.graphs = self.initialise_graphs()
+        if initialise_widgets:
+            self.widget_layout = self._create_widgets()
+        self.update_graphs()
+
+    def reference_markers(self, spectrum):
         """Mark a selected frequency and its aliases.
 
         Parameters
         ----------
-        f_ref: float
-            Frequency to show aliases of
         spectrum: array_like
             Input spectrum
 
@@ -106,6 +101,14 @@ class SampledSpectra:
         spectrum_mark: array_like
             Spectrum value at marked frequencies
         """
+        if not self.include_ref:
+            return [], []
+
+        if self.include_noise:
+            f_ref = self.f_noise
+        else:
+            f_ref = self.f_ref
+
         f_mark = f_ref + self.frequency_span  # Vector of equal frequencies
 
         idx = np.abs(self.frequency - f_ref).argmin()
@@ -113,7 +116,7 @@ class SampledSpectra:
 
         return f_mark, spectrum_mark
 
-    def signal(self, f):
+    def signal_spectrum(self, f):
         """Define continous signal spectrum."""
         if np.isscalar(f):
             f = np.array([f])
@@ -126,41 +129,50 @@ class SampledSpectra:
 
     @property
     def white_noise(self):
-        """Define white noise to add to spectrum.
-
-        Symmetric around zero frequency
-        """
-        rng = np.random.default_rng()
-
-        n_positive = int(np.floor(self.n_samples / 2))
-        r = np.abs(rng.standard_normal(n_positive))
+        """Return a symmetric noise power spectrum."""
+        r = np.abs(self.noise_samples)
 
         noise = np.zeros(self.n_samples)
-        noise[:n_positive] = r
-        noise[-n_positive:] = r[::-1]
+        n = len(r)
+
+        noise[:n] = r[::-1]
+        noise[-n:] = r
 
         return self.white_noise_level * noise
 
+    # @property
+    # def white_noise(self):
+    #     """Define white noise to add to spectrum.
+
+    #     Symmetric around zero frequency
+    #     """
+    #     rng = np.random.default_rng()
+
+    #     n_positive = int(np.floor(self.n_samples / 2))
+    #     r = np.abs(rng.standard_normal(n_positive))
+
+    #     noise = np.zeros(self.n_samples)
+    #     noise[:n_positive] = r[::-1]
+    #     noise[-n_positive:] = r
+
+    #     return self.white_noise_level * noise
+
     @property
     def noise_peak(self):
-        """Define noise peak.
+        """Create noise peak, symmetric around zero."""
+        f_diff = self.frequency - self.f_noise
+        idx = np.abs(f_diff) < self.noise_peak_width
 
-        Symmetric around zero frequency
-        """
-        idx_f0 = np.abs(self.frequency).argmin()  # Index of f=0
-        idx_range = np.where(
-            abs(self.frequency - self.f_noise) < self.df_noise
-        )
         noise = np.zeros_like(self.frequency)
-
-        # Create cosine-shaped peak around noise frequency
-        f_diff = self.frequency[idx_range] - self.f_noise
-        noise[idx_range] = (
-            self.n_max / 2 * (np.cos(pi / self.df_noise * f_diff) + 1)
+        noise[idx] += (
+            self.noise_peak_amplitude
+            / 2
+            * (1 + np.cos(pi * f_diff[idx] / self.noise_peak_width))
         )
 
-        # Add mirrored copy at negative frequencies
-        noise[2 * idx_f0 - idx_range] = np.flip(noise[idx_range])
+        # Replace lower half with mirrored copy of upper half
+        n_middle = self.n_samples // 2
+        noise[:n_middle] = noise[-n_middle:][::-1]
 
         return noise
 
@@ -175,28 +187,17 @@ class SampledSpectra:
         if np.isscalar(f):
             f = np.array([f])
 
-        mask = np.ones_like(f)
-        n = np.where(abs(f) > 0.49)
-        mask[n] = np.zeros_like(n)
-
-        return mask
+        return (np.abs(f) <= 0.49).astype(float)
 
     def spectrum_continuous(self):
         """Spectrum of original, continous signal."""
-        s = self.signal(self.frequency)
+        s = self.signal_spectrum(self.frequency)
         if self.include_noise:
             s += self.noise_peak
         if self.white_noise_level > 0:
             s += self.white_noise
 
         return s
-
-    def spectrum_filtered(self):
-        """Spectrum after filter, before sampling."""
-        x = self.x0()
-        if self.include_anti_alias:
-            x *= self.anti_alias(self.frequency)
-        return x
 
     def create_replicated_spectra(self):
         """Create replicated spectra shifted by integer sample rates.
@@ -219,30 +220,26 @@ class SampledSpectra:
             s_filtered = s_continuous
 
         # Repeated spectrum after sampling
-        s_repeated = np.zeros_like(self.frequency)
-
-        s_repeated = np.zeros((len(self.frequency_span), len(s_filtered)))
-        s_repeated = np.tile(s_repeated, (len(self.frequency_span), 1))
-        idx_s = 1 / self.df  # Index of sample rate
-
-        n_spectrum = len(s_continuous)
-        idx_shifts = np.rint(idx_s * self.frequency_span).astype(int)
-        for k, idx_shift in enumerate(idx_shifts):
-
-            if 0 < idx_shift < n_spectrum:
-                s_repeated[k, idx_shift:] = s_filtered[:-idx_shift]
-
-            elif -n_spectrum < idx_shift < 0:
-                s_repeated[k, :idx_shift] = s_filtered[-idx_shift:]
+        s_repeated = np.zeros((self.n_replicas, len(s_filtered)))
+        for k, f_shift in enumerate(self.frequency_span):
+            if f_shift != 0:
+                s_repeated[k] = np.interp(
+                    self.frequency - f_shift,
+                    self.frequency,
+                    s_filtered,
+                    left=0,
+                    right=0,
+                )
 
         s_summed = np.sum(s_repeated, axis=0) + s_filtered
 
         return s_repeated, s_filtered, s_continuous, s_summed
 
+    # ------------------------------------------------------------
+    # Graph display
+    # ------------------------------------------------------------
     def initialise_graphs(self):
         """Initialise graphs for spectra."""
-        plt.close("all")
-
         fig = plt.figure(
             figsize=(12, 6),
             constrained_layout=True,
@@ -255,7 +252,7 @@ class SampledSpectra:
         for ax in axes:
             for f_sn in self.frequency_span:
                 ax.axvline(x=f_sn, **LINEFORMATS["marker"])
-                ax.axvspan(-0.5, 0.5, **AREAFORMATS["nyquistrange"])
+                ax.axvspan(-0.5, 0.5, color=COLORS["nyquist"])
                 ax.set(
                     xlim=(-self.f_max, self.f_max),
                     ylim=(0, 1.7),
@@ -263,6 +260,10 @@ class SampledSpectra:
 
         graphs = {}
         (graphs["original"],) = axes[0].plot([], [], **LINEFORMATS["original"])
+
+        (graphs["reference"],) = axes[1].plot(
+            [], [], **LINEFORMATS["reference"]
+        )
 
         graphs["filtered"] = (
             axes[0].plot([], [], **LINEFORMATS["filtered"])[0],
@@ -279,10 +280,22 @@ class SampledSpectra:
 
         # axis.axhline(y=0)
 
-        axes[0].set_title("Original spectrum - Continous signal")
-        axes[1].set_title("Replicas of original spectrum")
-        axes[2].set_title("Spectrum after sampling")
-        axes[3].set_title("Interpretation: Spectrum inside Nyquist limits")
+        axes[0].set_title(
+            "Original spectrum - Continous signal",
+            loc="left",
+        )
+        axes[1].set_title(
+            "Replicas of original spectrum",
+            loc="left",
+        )
+        axes[2].set_title(
+            "Spectrum after sampling",
+            loc="left",
+        )
+        axes[3].set_title(
+            "Interpretation: Spectrum inside Nyquist limits",
+            loc="left",
+        )
 
         axes[n_subplots - 1].set(xlabel="Frequency [$f/f_s$]")
 
@@ -290,216 +303,229 @@ class SampledSpectra:
 
     def update_graphs(self):
         """Update values of all graphs."""
-        s_rep, s_filt, s_0, s_sum = self.create_replicated_spectra()
+        s_repeated, s_filt, s_continuous, s_sum = (
+            self.create_replicated_spectra()
+        )
 
-        self.graphs["original"].set_data(self.frequency, s_0)
+        self.graphs["original"].set_data(self.frequency, s_continuous)
+
+        f_marks, spectrum_marks = self.reference_markers(s_filt)
+        self.graphs["reference"].set_data(f_marks, spectrum_marks)
 
         for g in self.graphs["filtered"]:
             g.set_data(self.frequency, s_filt)
 
-        for graph, spectrum in zip(self.graphs["repeated"], s_rep):
+        for graph, spectrum in zip(self.graphs["repeated"], s_repeated):
             graph.set_data(self.frequency, spectrum)
 
         self.graphs["summed"].set_data(self.frequency, s_sum)
 
         self.graphs["sampled"].set_data(
-            self.frequency[self.idx_nyquist],
-            s_sum[self.idx_nyquist],
+            self.frequency[self.mask_nyquist],
+            s_sum[self.mask_nyquist],
         )
 
         self.fig.canvas.draw_idle()
 
-    def display(self):
-        """Plot results."""
-        for ax in self.axes:
-            for art in list(ax.lines):
-                art.remove()
+    # --------------------------------------------------------------
+    # Widgets and callbacks
+    # --------------------------------------------------------------
 
-        # Lines marking multiples of sampling rate
-        for axn in self.axes:
-            for f_n in self.frequency_span:
-                axn.axvline(x=f_n, color="gray", linestyle=":")
-
-        xr, xc, x0 = self.create_replicated_spectra()
-
-        # Original continous spectrum
-        self.axes[0].plot(self.frequency, xc, "C0")
-        if self.include_anti_alias:
-            self.axes[0].plot(self.frequency, x0, "C0", linestyle="dotted")
-        self.axes[1].plot(self.frequency, xc, "C0")
-
-        # Replicated spectra
-        for x in xr:
-            self.axes[1].plot(self.frequency, x, "C1")
-
-        # Mark refrence frequency
-        if self.include_ref:
-            if self.include_noise:
-                f_ref = self.f_noise
-            else:
-                f_ref = self.f_ref
-            f, x = self.f_marker(f_ref, xc)
-            self.axes[1].plot(f, x, color="C5", linestyle="dotted", marker="o")
-
-        # Sum of replicated spectra
-        ni = np.where(abs(self.frequency) < 1 / 2)
-
-        xs = np.sum(xr, axis=0) + xc
-
-        self.axes[2].plot(self.frequency, xs, "C1")
-        self.axes[2].plot(self.frequency[ni], xs[ni], "C0")
-        self.axes[3].plot(self.frequency[ni], xs[ni], "C0")
-
-        return 0
-
-    # Simple interactive operation
-    def interact(
-        self,
-        b=None,
-        include_ref=False,
-        f_ref=None,
-        white_noise_level=False,
-        include_anti_alias=False,
-        include_noise=False,
-        f_noise=None,
-    ):
-        """Scale inputs and  display results.
-
-        For interactive operation with dimensions in mm and frequency in kHz.
-        Existing values are used if a parameter is omitted.
-
-        Parameters
-        ----------
-        b: float, optional
-            Bandwidth as maximum frequency relative to sample rate
-        """
-        if b is not None:
-            self.bandwidth = b
-        if f_ref is not None:
-            self.f_ref = f_ref
-        if include_ref is not None:
-            self.include_ref = include_ref
-        if include_anti_alias is not None:
-            self.include_anti_alias = include_anti_alias
-        if white_noise_level is not None:
-            self.white_noise_level = white_noise_level
-        if include_noise is not None:
-            self.include_noise = include_noise
-        if f_noise is not None:
-            self.f_noise = f_noise
-
-        # Display result in graphs
+    # Callbacks
+    def _bandwidth_change_callback(self, change):
+        """Update bandwidth from widget."""
+        self.bandwidth = change["new"]
         self.update_graphs()
 
-        return
+    def _marker_change_callback(self, change):
+        """Update reference frequency from widget."""
+        self.f_ref = change["new"]
+        self.update_graphs()
 
-    # Interactive widgets
+    def _include_marker_change_callback(self, change):
+        """Update frequency marker visibility from widget."""
+        self.include_ref = change["new"]
+        self.update_graphs()
+
+    def _f_noise_change_callback(self, change):
+        """Update noise peak frequency from widget."""
+        self.f_noise = change["new"]
+        self.update_graphs()
+
+    def _white_noise_change_callback(self, change):
+        """Update white noise level from widget."""
+        self.white_noise_level = change["new"]
+        self.update_graphs()
+
+    def _include_noise_change_callback(self, change):
+        """Update noise peak visibility from widget."""
+        self.include_noise = change["new"]
+        self.update_graphs()
+
+    def _include_anti_alias_change_callback(self, change):
+        """Update anti-aliasing filter from widget."""
+        self.include_anti_alias = change["new"]
+        self.update_graphs()
+
+    # Widget definitions
     def _create_widgets(self):
         """Create widgets for interactive operation."""
         # Title
-        title = "Sampling - Repeated Spectra. Ref. Figs. 2-4 and 2-5 in Lyons,"
-        ' "Understanding Digital Signal Processing", 3rd ed. (2011)'
+        title = (
+            "Sampling - Repeated Spectra. "
+            "Ref. Figs. 2-4 and 2-5 in Lyons, "
+            '"Understanding Digital Signal Processing", 3rd ed. (2011)'
+        )
 
-        title_widget = widgets.Label(title, style=dict(font_weight="bold"))
+        title_widget = widgets.HTML(
+            f"<div style='font-weight:bold; font-size:120%;'>{title}</div>"
+        )
+
         empty_widget = widgets.Label(" ")
 
         # Layouts definitions
-        text_layout = {
-            "continuous_update": False,
-            "layout": widgets.Layout(width="100%"),
-            "style": {"description_width": "70%"},
+        textbox_layout = {
+            "layout": widgets.Layout(width="98%"),
+            "style": {"description_width": "180px"},
         }
 
-        checkbox_layout = {"layout": widgets.Layout(width="95%")}
+        slider_layout = {
+            "continuous_update": True,
+            "layout": widgets.Layout(width="98%"),
+            "style": {"description_width": "180px"},
+        }
 
-        # slider_layout = {
-        #     'continuous_update': True,
-        #     'layout': widgets.Layout(width='60%'),
-        #     'style': {'description_width': '30%'}}
+        checkbox_layout = {
+            "layout": widgets.Layout(width="98%"),
+            "style": {"description_width": "30px"},
+        }
 
         # Individual widgets
-        bandwidth_widget = widgets.FloatText(
-            min=0.0,
+        bandwidth_widget = widgets.FloatSlider(
+            min=0.05,
             max=1.0,
-            value=0.30,
+            value=self.bandwidth,
             step=0.05,
             description="Bandwidth rel. sample rate",
             readout_format=".2f",
-            **text_layout
+            **slider_layout,
+        )
+        bandwidth_widget.observe(
+            self._bandwidth_change_callback,
+            names="value",
         )
 
-        marker_widget = widgets.FloatText(
-            min=-2.0,
-            max=2.0,
-            value=0.25,
+        marker_widget = widgets.FloatSlider(
+            min=-1.0,
+            max=1.0,
+            value=self.f_ref,
             step=0.05,
-            description="Reference frequency",
+            description="Reference Frequency",
             readout_format=".2f",
-            **text_layout
+            **slider_layout,
+        )
+        marker_widget.observe(
+            self._marker_change_callback,
+            names="value",
         )
 
         include_marker_widget = widgets.Checkbox(
-            value=False,
-            description="Include frequency marker",
-            **checkbox_layout
+            value=self.include_ref,
+            description="Mark",
+            **checkbox_layout,
+        )
+        include_marker_widget.observe(
+            self._include_marker_change_callback,
+            names="value",
         )
 
-        f_noise_widget = widgets.FloatText(
-            min=2.5,
-            max=2.5,
-            value=1.20,
+        f_noise_widget = widgets.FloatSlider(
+            min=0,
+            max=self.f_max,
+            value=self.f_noise,
             step=0.05,
-            description="Noise peak frequency",
+            description="Noise Peak Frequency",
             readout_format=".2f",
-            **text_layout
+            **slider_layout,
+        )
+        f_noise_widget.observe(
+            self._f_noise_change_callback,
+            names="value",
         )
 
-        white_noise_widget = widgets.FloatText(
+        white_noise_widget = widgets.FloatSlider(
             min=0.0,
             max=0.2,
-            value=0.0,
+            value=self.white_noise_level,
             step=0.01,
             description="White noise level",
             readout_format=".3f",
-            **text_layout
+            **slider_layout,
+        )
+        white_noise_widget.observe(
+            self._white_noise_change_callback,
+            names="value",
         )
 
         include_noise_widget = widgets.Checkbox(
-            value=False, description="Include noise peak", **checkbox_layout
+            value=self.include_noise,
+            description="Include",
+            **checkbox_layout,
+        )
+        include_noise_widget.observe(
+            self._include_noise_change_callback,
+            names="value",
         )
 
         include_anti_alias_widget = widgets.Checkbox(
-            value=False, description="Anti-aliasing filter", **checkbox_layout
+            value=self.include_anti_alias,
+            description="Anti-aliasing filter",
+            **checkbox_layout,
+        )
+        include_anti_alias_widget.observe(
+            self._include_anti_alias_change_callback,
+            names="value",
         )
 
         # Arrange in columns and lines
-        widget_items = [
-            bandwidth_widget,
-            include_anti_alias_widget,
-            white_noise_widget,
-            empty_widget,
-            marker_widget,
-            include_marker_widget,
-            f_noise_widget,
-            include_noise_widget,
-        ]
-
-        widget_layout = widgets.GridBox(
-            widget_items,
-            layout=widgets.Layout(grid_template_columns="repeat(2, 25em)"),
+        left_col = widgets.VBox(
+            [
+                bandwidth_widget,
+                white_noise_widget,
+                include_anti_alias_widget,
+            ],
         )
 
-        # Export as dictionary
-        widget = {
-            "bandwidth": bandwidth_widget,
-            "marker": marker_widget,
-            "white_noise_level": white_noise_widget,
-            "include_marker": include_marker_widget,
-            "f_noise": f_noise_widget,
-            "include_noise": include_noise_widget,
-            "include_anti_alias": include_anti_alias_widget,
-        }
+        right_col = widgets.VBox(
+            [
+                f_noise_widget,
+                marker_widget,
+            ]
+        )
 
-        w = WidgetLayout(widget_layout, widget)
+        checkbox_col = widgets.VBox(
+            [
+                include_noise_widget,
+                include_marker_widget,
+            ]
+        )
 
-        return w
+        left_col.layout = widgets.Layout(width="35%")
+        right_col.layout = widgets.Layout(width="35%")
+        checkbox_col.layout = widgets.Layout(width="30%")
+
+        widget_layout = widgets.HBox(
+            [
+                left_col,
+                right_col,
+                checkbox_col,
+            ],
+            layout=widgets.Layout(
+                width="95%",
+                display="flex",
+                gap="20px",
+                align_items="flex-start",
+            ),
+        )
+
+        return widgets.VBox([title_widget, widget_layout])

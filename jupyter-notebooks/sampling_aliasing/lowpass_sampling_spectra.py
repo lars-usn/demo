@@ -69,7 +69,7 @@ class SampledSpectra:
         self.bandwidth = 0.40  # Relative bandwidth
         self.f_ref = 0.25  # Reference fraquency, for marker
         self.f_noise = 1.2  # Noise peak
-        self.df_noise = 0.10  # Width of noise peak
+        self.df_noise = 0.02  # Width of noise peak
         self.white_noise_level = 0.02
         self.n_max = 0.7  # Height of noise peak
 
@@ -144,30 +144,18 @@ class SampledSpectra:
 
     @property
     def noise_peak(self):
-        """Define noise peak."""
-
+        """Create noise peak, symmetric around zero."""
         f_diff = self.frequency - self.f_noise
-        n_positive = int(np.floor(self.n_samples / 2))
-        f_diff = f_diff[n_positive:]
-        print(f_diff)
         idx = np.abs(f_diff) < self.df_noise
 
-        noise_pos = np.zeros_like(self.frequency)
-        noise_pos[idx] += (
-            self.n_max / 2 * (1 + np.sin(pi * f_diff[idx] / self.df_noise))
+        noise = np.zeros_like(self.frequency)
+        noise[idx] += (
+            self.n_max / 2 * (1 + np.cos(pi * f_diff[idx] / self.df_noise))
         )
 
-        idx_positive = int(np.floor(self.n_samples / 2))
-        noise = np.zeros_like(self.frequency)
-
-        print(len(noise))
-        print(len(noise_pos))
-
-        print(len(noise[:idx_positive]))
-        print(len(noise[-idx_positive:]))
-
-        noise[:idx_positive] = noise_pos
-        noise[-idx_positive:] = noise_pos[::-1]
+        # Replace lower half with mirrored copy of upper half
+        n_middle = self.n_samples // 2
+        noise[:n_middle] = noise[-n_middle:][::-1]
 
         return noise
 

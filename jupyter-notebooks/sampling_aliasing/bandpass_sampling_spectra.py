@@ -69,6 +69,7 @@ class SampledSpectra:
         # Fixed parameters
         self.f_max = 3.2  # Max. frequency to plot
         self.n_samples = 2001
+        self.max_replica = int(np.ceil(2 * self.f_max))
 
         self.frequency, self.df = np.linspace(
             -self.f_max,
@@ -76,6 +77,10 @@ class SampledSpectra:
             self.n_samples,
             retstep=True,
         )
+
+        # White noise as fixed ranfdom numberg
+        self.rng = np.random.default_rng(42)
+        self.noise_samples = self.rng.standard_normal(self.n_samples)
 
         # Changed during runtime
         self.f_centre = 1.4
@@ -93,8 +98,8 @@ class SampledSpectra:
     @property
     def sample_rate_replicas(self):
         """Find frequencies where to repeat spectrum."""
-        max_replica = np.ceil(2 * self.f_max / self.sample_rate)
-        return self.sample_rate * np.arange(-max_replica, max_replica + 1)
+        n = self.max_replica
+        return self.sample_rate * np.arange(-n, n + 1)
 
     @property
     def sample_rate_allowed(self):
@@ -178,59 +183,67 @@ class SampledSpectra:
         s[mask] = 0.5 + 0.25 * f_diff / self.bandwidth
 
         idx_zero = np.abs(f).argmin()  # Index of f=0
-
-        print(idx_zero)
-        print(len(mask))
-        print(len(s[:idx_zero]))
-        print(s[-idx_zero:])
-        s[:idx_zero] = s[-idx_zero:]
-        print(len(s[-idx_zero:]))
+        s[:idx_zero] = s[-idx_zero:][::-1]
 
         if self.white_noise_level > 0:
-            s += self.white_noise()
+            s += self.white_noise
 
         return s
 
+    @property
     def white_noise(self):
         """Define white noise to add to spectrum."""
-        rng = np.random.default_rng()
+        noise = np.abs(self.noise_samples)
+        idx_zero = np.abs(self.frequency).argmin()
+        noise[:idx_zero] = noise[-idx_zero:][::-1]
 
-        m = int(np.floor(self.n_samples / 2))
-        r = np.abs(rng.standard_normal(m))
+        return self.white_noise_level * noise
 
-        x = np.zeros(self.n_samples)
-        x[:m] = r
-        x[-m:] = np.flip(r[-m:])
+    def create_replicated_spectra(self):
+        """Create replicated spectra shifted by integer sample rates.
 
-        return self.white_noise_level * x
+        Returns
+        -------
+        s_continuous : numpy.ndarray
+            Original continuous spectrum.
+        s_filtered : numpy.ndarray
+            Spectrum after optional anti-aliasing filtering.
+        s_repeated : numpy.ndarray
+            Matrix containing shifted spectral replicas.
+        s_summed : numpy.ndarray
+            Sum of the filtered spectrum and its replicas.
+        """
+        # Continuous signal, anti-aliasing filtered
+        s_continuous = self.signal_spectrum
+        s_filtered = s_continuous * self.anti_alias(self.frequency)
 
-    def x_repeated(self):
-        """Repeat spectra with sample rate."""
-        xr = np.zeros_like(self.frequency)
-        xr = np.tile(xr, (len(self.sample_rate_replicas), 1))
-        ns = 1 / self.df  # Index of sample rate
+        # Repeated spectrum after sampling
+        replicas = self.sample_rate_replicas
+        s_repeated = np.zeros((len(replicas), len(s_filtered)))
+        n_spectrum = len(s_filtered)
 
-        x0 = self.signal_spectrum
-        xc = x0 * self.anti_alias(self.frequency)
-        print(x0)
+        for k, f_shift in enumerate(replicas):
+            if f_shift != 0:
+                idx_shift = int(np.round(f_shift / self.df))
 
-        n = len(x0)
-        for k, f_n in enumerate(self.sample_rate_replicas):
-            dn = int(ns * f_n)
-            if f_n > 0:
-                if dn < n and dn > 0:
-                    xr[k][dn:] = xc[:-dn]
-            elif f_n < 0:
-                if n + dn < n and n + dn > 0:
-                    xr[k][: n + dn] = xc[-dn:]
+                if 0 < idx_shift < n_spectrum:
+                    s_repeated[k, idx_shift:] = s_filtered[:-idx_shift]
 
-        return xr, xc, x0
+                elif -n_spectrum < idx_shift < 0:
+                    s_repeated[k, :idx_shift] = s_filtered[-idx_shift:]
 
+        s_summed = s_filtered + s_repeated.sum(axis=0)
+
+        return s_continuous, s_filtered, s_repeated, s_summed
+
+    # ------------------------------------------------------------
+    # Graph display
+    # ------------------------------------------------------------
     def initialise_graphs(self):
         """Initialise graphs for spectra."""
         # Define figure
         fig = plt.figure(
-            figsize=[12, 5],
+            figsize=[12, 6],
             constrained_layout=True,
             num="Sampling - Repeated Spectra",
         )
@@ -283,11 +296,14 @@ class SampledSpectra:
                 ax.axvline(x=f_n, color="0.7", linestyle=":")
 
         # Spectra
-        xr, xc, x0 = self.x_repeated()
+        s_continuous, s_filtered, s_repeated, s_summed = (
+            self.create_replicated_spectra()
+        )
+        #        xr, xc, x0 = self.x_repeated()
 
         # Original continous spectrum
-        self.axes[0].plot(self.frequency, xc, "C0")
-        self.axes[1].plot(self.frequency, xc, "C0")
+        self.axes[0].plot(self.frequency, s_continuous, "C0")
+        self.axes[1].plot(self.frequency, s_continuous, "C0")
 
         # Bandwidth markers
         for xm in [
@@ -348,13 +364,12 @@ class SampledSpectra:
         )
 
         # Replicated spectra
-        for x in xr:
-            self.axes[1].plot(self.frequency, x, "C1")
+        for s in s_repeated:
+            self.axes[1].plot(self.frequency, s, "C1")
 
         # Sum of replicated spectra
         ni = np.where(abs(self.frequency) < 1 / 2 * self.sample_rate)
-        xs = np.sum(xr, axis=0) + xc
-        self.axes[2].plot(self.frequency[ni], xs[ni], "C0")
+        self.axes[2].plot(self.frequency[ni], s_summed[ni], "C0")
 
         # Textbox
         self.graphs["text"].text(

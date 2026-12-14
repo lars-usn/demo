@@ -51,10 +51,13 @@ class SampledSpectra:
         # Fixed parameters
         self.n_samples = 1001
         self.f_max = 2.2  # Max. frequency to plot
-        max_replica = int(np.ceil(2 * self.f_max))
 
-        self.frequency_span = np.arange(-max_replica, max_replica + 1)
-        self.n_replicas = len(self.frequency_span)
+        self.rng = np.random.default_rng(42)
+        self.noise_samples = self.rng.standard_normal(self.n_samples)
+
+        max_replica = int(np.ceil(2 * self.f_max))
+        self.sample_rate_replicas = np.arange(-max_replica, max_replica + 1)
+        self.n_replicas = len(self.sample_rate_replicas)
 
         self.frequency, self.df = np.linspace(
             -self.f_max,
@@ -75,9 +78,6 @@ class SampledSpectra:
         self.include_ref = False
         self.include_anti_alias = False
         self.include_noise = False
-
-        self.rng = np.random.default_rng(42)
-        self.noise_samples = self.rng.standard_normal(self.n_samples // 2)
 
         # Initialise display
         self.fig, self.axes, self.graphs = self.initialise_graphs()
@@ -106,7 +106,7 @@ class SampledSpectra:
         f_ref = self.f_noise if self.include_noise else self.f_ref
 
         # Alsiases of the same frequency
-        f_mark = f_ref + self.frequency_span
+        f_mark = f_ref + self.sample_rate_replicas
 
         idx_ref = np.abs(self.frequency - f_ref).argmin()
         f_ref = self.frequency[idx_ref]
@@ -129,19 +129,19 @@ class SampledSpectra:
         arg = (2 * x - 1) * np.pi
         s[mask] = np.cos(arg) - x + 2
         s /= s.max()
+
+        # Mirror upper half to lower
+        idx_zero = np.abs(self.frequency).argmin()
+        s[:idx_zero] = s[-idx_zero:][::-1]
+
         return s
 
     @property
     def white_noise(self):
         """Return a symmetric noise power spectrum."""
-        r = np.abs(self.noise_samples)
-
-        noise = np.zeros(self.n_samples)
-        n = len(r)
-
-        noise[:n] = r[::-1]
-        noise[-n:] = r
-        noise[n] = r[-1]
+        noise = np.abs(self.noise_samples)
+        idx_zero = np.abs(self.frequency).argmin()
+        noise[:idx_zero] = noise[-idx_zero:][::-1]
 
         return self.white_noise_level * noise
 
@@ -209,7 +209,7 @@ class SampledSpectra:
         s_repeated = np.zeros((self.n_replicas, len(s_filtered)))
         n_spectrum = len(s_filtered)
 
-        for k, f_shift in enumerate(self.frequency_span):
+        for k, f_shift in enumerate(self.sample_rate_replicas):
             if f_shift != 0:
                 idx_shift = int(np.round(f_shift / self.df))
 
@@ -238,7 +238,7 @@ class SampledSpectra:
         axes = fig.subplots(n_subplots, 1, sharex=True)
 
         for ax in axes:
-            for f_sn in self.frequency_span:
+            for f_sn in self.sample_rate_replicas:
                 ax.axvline(x=f_sn, **LINEFORMATS["marker"])
                 ax.axvspan(-0.5, 0.5, color=COLORS["nyquist"])
                 ax.set(

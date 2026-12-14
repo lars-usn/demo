@@ -82,7 +82,6 @@ class SampledSpectra:
         self.bandwidth = 0.10
         self.sample_rate = 2.0
         self.white_noise_level = 0.03
-
         self.filter = FilterMode.NONE
 
         # Initialise display
@@ -91,22 +90,13 @@ class SampledSpectra:
             self.widget = self._create_widgets()
         # self.update_graphs()
 
-    def f_span(self):
+    @property
+    def sample_rate_replicas(self):
         """Find frequencies where to repeat spectrum."""
-        n_max = np.ceil(2 * self.f_max / self.sample_rate)
-        n_int = np.arange(-n_max, n_max + 1)
-        return self.sample_rate * n_int
+        max_replica = np.ceil(2 * self.f_max / self.sample_rate)
+        return self.sample_rate * np.arange(-max_replica, max_replica + 1)
 
-    def f_marker(self, f_ref, x):
-        """Mark a selected frequency and its aliases."""
-        fa = f_ref + self.f_span()  # Vector of alias frequencies
-
-        f, df = self.frequency
-        n = np.abs(f - f_ref).argmin()
-        x = x[n] * np.ones_like(fa)  # Value at reference frequencies
-
-        return [fa, x]
-
+    @property
     def sample_rate_allowed(self):
         """List allowed sample rates."""
         m = np.arange(0, int(np.ceil(self.f_centre / self.bandwidth - 1 / 2)))
@@ -115,15 +105,15 @@ class SampledSpectra:
             fs_max = (2 * self.f_centre - self.bandwidth) / m
 
         k = m
-        fs_14 = 4 * self.f_centre / (2 * k + 1)
+        fs_centre = 4 * self.f_centre / (2 * k + 1)
 
-        d_snr = 10 * np.log10(m + 1)
+        snr_gain = 10 * np.log10(m + 1)
 
-        return m, [fs_min, fs_max, fs_14], d_snr
+        return m, [fs_min, fs_max, fs_centre], snr_gain
 
     def textbox_allowed(self):
-        """Crate text-box of allowed frequencies."""
-        m, fs, d_snr = self.sample_rate_allowed()
+        """Create text-box of allowed frequencies."""
+        m, fs, d_snr = self.sample_rate_allowed
 
         f_header = [
             "m",
@@ -174,22 +164,32 @@ class SampledSpectra:
 
         return s
 
-    def x_continous(self):
+    # --------------------------------------------------------------
+    # Define signals and noise
+    # --------------------------------------------------------------
+    @property
+    def signal_spectrum(self):
         """Spectrum of continous signal."""
         f = self.frequency
-        n0 = np.abs(f).argmin()  # Index of f=0
-        nc = np.where(abs(f - self.f_centre) < self.bandwidth / 2)
+        mask = abs(f - self.f_centre) < self.bandwidth / 2
 
-        xn = np.zeros_like(f)
-        fn = f[nc] - self.f_centre
-        xn[nc] = 0.5 + 0.25 * fn / self.bandwidth
+        s = np.zeros_like(f)
+        f_diff = f[mask] - self.f_centre
+        s[mask] = 0.5 + 0.25 * f_diff / self.bandwidth
 
-        xn[2 * n0 - nc] = xn[nc]
+        idx_zero = np.abs(f).argmin()  # Index of f=0
+
+        print(idx_zero)
+        print(len(mask))
+        print(len(s[:idx_zero]))
+        print(s[-idx_zero:])
+        s[:idx_zero] = s[-idx_zero:]
+        print(len(s[-idx_zero:]))
 
         if self.white_noise_level > 0:
-            xn += self.white_noise()
+            s += self.white_noise()
 
-        return xn
+        return s
 
     def white_noise(self):
         """Define white noise to add to spectrum."""
@@ -207,15 +207,15 @@ class SampledSpectra:
     def x_repeated(self):
         """Repeat spectra with sample rate."""
         xr = np.zeros_like(self.frequency)
-        xr = np.tile(xr, (len(self.f_span()), 1))
+        xr = np.tile(xr, (len(self.sample_rate_replicas), 1))
         ns = 1 / self.df  # Index of sample rate
 
-        x0 = self.x_continous()
+        x0 = self.signal_spectrum
         xc = x0 * self.anti_alias(self.frequency)
         print(x0)
 
         n = len(x0)
-        for k, f_n in enumerate(self.f_span()):
+        for k, f_n in enumerate(self.sample_rate_replicas):
             dn = int(ns * f_n)
             if f_n > 0:
                 if dn < n and dn > 0:
@@ -279,7 +279,7 @@ class SampledSpectra:
                 1 / 2 * self.sample_rate,
                 color=nyquistcolor,
             )
-            for f_n in self.f_span():
+            for f_n in self.sample_rate_replicas:
                 ax.axvline(x=f_n, color="0.7", linestyle=":")
 
         # Spectra

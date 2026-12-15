@@ -9,7 +9,7 @@ from enum import IntEnum
 
 class FilterMode(IntEnum):
     NONE = 0
-    ANTI_ALIAS = 1
+    LOWPASS = 1
     BANDPASS = 2
 
 
@@ -18,6 +18,8 @@ COLORS = {
     "alias": "C1",
     "reference": "C5",
     "nyquist": "#DCE8D5",
+    "marker": "C0",
+    "sample_rate": "#6B935E",
 }
 
 LINEFORMATS = {
@@ -26,25 +28,28 @@ LINEFORMATS = {
         "linewidth": 1.0,
         "color": COLORS["continuous"],
     },
+    "marker": {
+        "linestyle": ":",
+        "linewidth": 1.0,
+        "color": COLORS["marker"],
+        "marker": "|",
+    },
+    "gridline": {
+        "linestyle": ":",
+        "linewidth": 1.0,
+        "color": "gray",
+    },
     "alias": {
         "linestyle": "-",
         "linewidth": 1.0,
         "color": COLORS["alias"],
     },
     "sample_rate": {
-        "linestyle": "-",
+        "linestyle": ":",
         "linewidth": 1.0,
-        "color": COLORS["nyquist"],
+        "color": COLORS["sample_rate"],
     },
 }
-
-
-class WidgetLayout:
-    """Container for widgets and layout."""
-
-    def __init__(self, layout, widget):
-        self.layout = layout
-        self.widget = widget
 
 
 class SampledSpectra:
@@ -58,7 +63,9 @@ class SampledSpectra:
         # Fixed parameters
         self.f_max = 3.2  # Max. frequency to plot
         self.n_positive_samples = 1000
-        max_replica = int(np.ceil(2 * self.f_max))
+
+        self.min_sample_rate = 0.2
+        max_replica = int(np.ceil(2 * self.f_max / self.min_sample_rate))
         self.unit_replicas = np.arange(-max_replica, max_replica + 1)
         self.n_replicas = len(self.unit_replicas)
 
@@ -87,25 +94,32 @@ class SampledSpectra:
         # Initialise display
         self.fig, self.axes, self.graphs = self.initialise_graphs()
         if initialise_widgets:
-            self.widget = self._create_widgets()
-        # self.update_graphs()
+            self.widget_layout = self._create_widgets()
+
+        self.update_graphs()
 
     def _mirror_spectrum(self, s, change_sign=False):
         """Create mirrored copy of upper part of spectrum.
 
-        Creates a mirrored copy of the array elements except at index 0. Puts
-        the mirrored copy before the original part. Works on real valued data,
-        i.e., power spectra. The input is interpreted as DC and positive
-        frequencies, the output is the double-sided real-valuedpower spectrum
+        The first element (DC) is not duplicated.
+        Puts the mirrored copy before the original part. Works on real valued
+        data. The input is interpreted as DC and positive frequencies, the
+        output is the double-sided real-valuedpower spectrum.
         Length of the resulting array is 2n+1, where n is the length of the
         original array.
 
         Parameters
         ----------
         s : array_like
-            Original signal, DC and positive frequencies
-        """
+            Array containing DC and positive-frequency samples.
+        change_sign : bool, optional
+            Negate the mirrored values, useful for frequency arrays.
 
+        Returns
+        -------
+        numpy.ndarray
+            Mirrored array of length 2 * len(s) - 1.
+        """
         s_mirror = s[1:][::-1]
         if change_sign:
             s_mirror = -s_mirror
@@ -124,15 +138,13 @@ class SampledSpectra:
 
     @property
     def sample_rate_allowed(self):
-        """List allowed sample rates."""
+        """Create list allowed sample rates for selected frequency band."""
         m = np.arange(0, int(np.ceil(self.f_centre / self.bandwidth - 1 / 2)))
         with np.errstate(divide="ignore"):
             fs_min = (2 * self.f_centre + self.bandwidth) / (m + 1)
             fs_max = (2 * self.f_centre - self.bandwidth) / m
 
-        k = m
-        fs_centre = 4 * self.f_centre / (2 * k + 1)
-
+        fs_centre = 4 * self.f_centre / (2 * m + 1)
         snr_gain = 10 * np.log10(m + 1)
 
         return m, [fs_min, fs_max, fs_centre], snr_gain
@@ -167,28 +179,19 @@ class SampledSpectra:
         return f_text
 
     def anti_alias(self, f):
-        """Define anti-alias filter."""
-        if np.isscalar(f):
-            f = np.array([f])
+        """Return frequency response of selected idealized filter."""
+        f_abs = np.abs(np.asarray(f))
 
-        s = np.ones_like(f)
-
-        f_abs = np.abs(f)
         f_low = self.f_centre - self.bandwidth / 2
         f_high = self.f_centre + self.bandwidth / 2
 
         if self.filter == FilterMode.ANTI_ALIAS:
-            mask = f_abs > f_high
+            return (f_abs <= f_high).astype(float)
 
-        elif self.filter == FilterMode.BANDPASS:
-            mask = (f_abs < f_low) | (f_abs > f_high)
+        if self.filter == FilterMode.BANDPASS:
+            return ((f_abs >= f_low) & (f_abs <= f_high)).astype(float)
 
-        else:
-            mask = np.zeros_like(f, dtype=bool)
-
-        s[mask] = 0
-
-        return s
+        return np.ones_like(f_abs, dtype=float)
 
     # --------------------------------------------------------------
     # Define signals and noise
@@ -267,17 +270,32 @@ class SampledSpectra:
         n_subplots = 3
         gs = GridSpec(n_subplots, 4, figure=fig)
         axes = [fig.add_subplot(gs[k, 0:-1]) for k in range(n_subplots)]
+        graphs = {}
 
         for ax in axes:
             ax.set(
                 xlim=(-self.f_max, self.f_max),
                 ylim=(0, 2.0),
             )
+            ax.axvline(x=0, **LINEFORMATS["gridline"])
 
         # Axis for textbox
-        graphs = {}
-        graphs["text"] = fig.add_subplot(gs[:-1, -1])
-        graphs["text"].set_axis_off()
+        ax_text = fig.add_subplot(gs[:-1, -1])
+        ax_text.set_axis_off()
+
+        graphs["text"] = ax_text.text(
+            0.05,
+            0.95,
+            "Sample rate table",
+            transform=ax_text.transAxes,
+            verticalalignment="top",
+            horizontalalignment="left",
+            bbox=dict(
+                boxstyle="round,pad=0.6",
+                facecolor=(0.95, 0.95, 0.95, 1.0),
+                edgecolor="lightgray",
+            ),
+        )
 
         # Markers
         graphs["nyquist"] = [
@@ -289,7 +307,23 @@ class SampledSpectra:
             for ax in axes
         ]
 
-        multipliers = range(-10, 11)
+        graphs["span_labels"] = [
+            axes[0].text(
+                0, 0, "Span", ha="center", va="bottom", color=COLORS["marker"]
+            )
+            for _ in range(2)
+        ]
+
+        graphs["span_markers"] = [
+            axes[0].plot([], [], **LINEFORMATS["marker"])[0] for k in range(2)
+        ]
+
+        graphs["band_limits"] = [
+            axes[0].axvline(x=0, **LINEFORMATS["marker"]) for k in range(4)
+        ]
+
+        multipliers = np.arange(1, 10)
+        multipliers = np.concatenate([-multipliers, multipliers])
         graphs["sample_rate"] = [
             [
                 (
@@ -301,7 +335,7 @@ class SampledSpectra:
                 )
                 for k in multipliers
             ]
-            for ax in axes
+            for ax in [axes[0], axes[1]]
         ]
 
         # Plots
@@ -339,121 +373,14 @@ class SampledSpectra:
 
         return fig, axes, graphs
 
-    def display(self):
-        """Plot results."""
-        for ax in self.axes:
-            for art in list(ax.lines):
-                art.remove()
-            for art in list(ax.collections):
-                art.remove()
-            for art in list(ax.patches):
-                art.remove()
-            for art in list(ax.texts):
-                art.remove()
-
-        # Mark Nyquist limit and multiples of sample rate
-        nyquistcolor = (0.8, 1.0, 0.8, 1.0)
-        for ax in self.axes:
-            ax.axvspan(
-                -1 / 2 * self.sample_rate,
-                1 / 2 * self.sample_rate,
-                color=nyquistcolor,
-            )
-            for f_n in self.sample_rate_replicas:
-                ax.axvline(x=f_n, color="0.7", linestyle=":")
-
-        # Spectra
-        s_continuous, s_filtered, s_repeated, s_summed = (
-            self.create_replicated_spectra()
-        )
-        #        xr, xc, x0 = self.x_repeated()
-
-        # Original continous spectrum
-        self.axes[0].plot(self.frequency, s_continuous, "C0")
-        self.axes[1].plot(self.frequency, s_continuous, "C0")
-
-        # Bandwidth markers
-        for xm in [
-            -self.f_centre - self.bandwidth / 2,
-            -self.f_centre + self.bandwidth / 2,
-            self.f_centre - self.bandwidth / 2,
-            self.f_centre + self.bandwidth / 2,
-        ]:
-            self.axes[0].axvline(x=xm, color="C0", linestyle="dotted")
-
-        # Annotate distence between spectra ltoMark disspan
-        x = self.f_centre + np.array([-self.bandwidth / 2, self.bandwidth / 2])
-        y = [1.0, 1.5]
-
-        for k in range(len(x)):
-            self.axes[0].plot(
-                [-x[k], x[k]],
-                [y[k], y[k]],
-                color="C0",
-                linestyle="dotted",
-                marker="|",
-            )
-
-        span_marker = {
-            "color": "C0",
-            "verticalalignment": "bottom",
-            "horizontalalignment": "center",
-            "backgroundcolor": (0.5, 0.5, 0.5, 0.0),
-        }
-
-        self.ann = self.axes[0].annotate(
-            f"$2f_c - B$={2*x[0]:.2f}", (0, y[0]), **span_marker
-        )
-
-        self.ann = self.axes[0].annotate(
-            f"$2f_c + B$={2*x[1]:.2f}", (0, y[1]), **span_marker
-        )
-
-        # Mark sample rate and centre frequency
-        text_par = {
-            "verticalalignment": "top",
-            "horizontalalignment": "center",
-            "backgroundcolor": "1",
-            "textcoords": "offset points",
-        }
-
-        self.axes[0].plot(-self.f_centre, 0, "|")
-        self.axes[0].plot(self.f_centre, 0, "|")
-        self.axes[0].annotate(
-            "$-f_c$", (-self.f_centre, 0), (0, -5), **text_par
-        )
-        self.axes[0].annotate("$f_c$", (self.f_centre, 0), (0, -5), **text_par)
-        self.axes[1].annotate(
-            "$-f_s$", (-self.sample_rate, 1), (0, 0), **text_par
-        )
-        self.axes[1].annotate(
-            "$f_s$", (self.sample_rate, 1), (0, 0), **text_par
-        )
-
-        # Replicated spectra
-        for s in s_repeated:
-            self.axes[1].plot(self.frequency, s, "C1")
-
-        # Sum of replicated spectra
-        ni = np.where(abs(self.frequency) < 1 / 2 * self.sample_rate)
-        self.axes[2].plot(self.frequency[ni], s_summed[ni], "C0")
-
-        # Textbox
-        self.graphs["text"].text(
-            0.1,
-            0.0,
-            self.textbox_allowed(),
-            backgroundcolor=(0.95, 0.95, 0.95, 1.0),
-        )
-
     def update_graphs(self):
         """Update values of all graphs."""
 
-        s_continuous, s_filt, s_repeated, s_sum = (
+        s_continuous, s_filtered, s_repeated, s_sum = (
             self.create_replicated_spectra()
         )
 
-        # Update markers
+        # Update Nyquist limits
         for g in self.graphs["nyquist"]:
             g.set_x(-self.sample_rate / 2)
             g.set_width(self.sample_rate)
@@ -462,9 +389,34 @@ class SampledSpectra:
             for k, line in axis_lines:
                 line.set_xdata([k * self.sample_rate])
 
+        # Update frequency span markers
+        span_xs = self.f_centre + np.array(
+            [-self.bandwidth / 2, self.bandwidth / 2]
+        )
+        span_ys = [1.0, 1.5]
+        span_labels = [
+            f"$2f_c - B$={2*span_xs[0]:.2f}",
+            f"$2f_c + B$={2*span_xs[1]:.2f}",
+        ]
+
+        for g, txt, x, y, label in zip(
+            self.graphs["span_markers"],
+            self.graphs["span_labels"],
+            span_xs,
+            span_ys,
+            span_labels,
+        ):
+            g.set_data([-x, x], [y, y])
+            txt.set_position((0, y))
+            txt.set_text(label)
+
+        x_values = np.concatenate([span_xs, -span_xs])
+        for line, x in zip(self.graphs["band_limits"], x_values):
+            line.set_xdata([x])
+
         # Spectrum plots
         for g in self.graphs["continuous"]:
-            g.set_data(self.frequency, s_continuous)
+            g.set_data(self.frequency, s_filtered)
 
         for graph, spectrum in zip(self.graphs["repeated"], s_repeated):
             graph.set_data(self.frequency, spectrum)
@@ -474,50 +426,14 @@ class SampledSpectra:
             s_sum[self.mask_nyquist],
         )
 
-        # f_marks, spectrum_marks = self.reference_markers(s_filt)
-        # self.graphs["reference"].set_data(f_marks, spectrum_marks)
-
-        # self.graphs["summed"].set_data(self.frequency, s_sum)
+        # Update text-box with allowed sample rates
+        self.graphs["text"].set_text(self.textbox_allowed())
 
         self.fig.canvas.draw_idle()
 
     # --------------------------------------------------------------
     # Widgets and callbacks
     # --------------------------------------------------------------
-
-    # Widget definitions
-    def interact(
-        self, fc=None, b=None, fs=None, white_noise_level=None, anti_alias=None
-    ):
-        """Scale inputs and  display results.
-
-        For interactive operation.
-        Existing values are used if a parameter is omitted.
-
-        Parameters
-        ----------
-        fc: float, optional
-            Carrier frequency
-        b: float, optional
-            Bandwidth
-        fs: float, optional
-            Sample rate
-        """
-        if fc is not None:
-            self.f_centre = fc
-        if b is not None:
-            self.bandwidth = b
-        if fs is not None:
-            self.sample_rate = fs
-        if white_noise_level is not None:
-            self.white_noise_level = white_noise_level
-        if anti_alias is not None:
-            self.filter = anti_alias
-
-        # Display result in graphs
-        self.display()
-
-        return
 
     # Callbacks
     def _centre_frequency_change_callback(self, change):
@@ -558,67 +474,69 @@ class SampledSpectra:
         title_widget = ipywidgets.Label(title, style=dict(font_weight="bold"))
 
         # Layout definitions
-        text_layout = {
-            "continuous_update": False,
-            "layout": ipywidgets.Layout(width="90%"),
-            "style": {"description_width": "70%"},
+
+        slider_layout = {
+            "continuous_update": True,
+            "layout": ipywidgets.Layout(width="98%"),
+            "style": {"description_width": "120px"},
         }
+
         dropdown_layout = {
             "layout": ipywidgets.Layout(width="90%"),
-            "style": {"description_width": "40%"},
+            "style": {"description_width": "40px"},
         }
 
         # Individual widgets
-        centre_frequency_widget = ipywidgets.BoundedFloatText(
+        centre_frequency_widget = ipywidgets.FloatSlider(
             min=0.0,
             max=3.0,
             value=self.f_centre,
             step=0.1,
             description="Centre frequency",
             readout_format=".1f",
-            **text_layout,
+            **slider_layout,
         )
         centre_frequency_widget.observe(
             self._centre_frequency_change_callback,
             names="value",
         )
 
-        bandwidth_widget = ipywidgets.BoundedFloatText(
-            min=0.0,
+        bandwidth_widget = ipywidgets.FloatSlider(
+            min=0.01,
             max=1.0,
             value=self.bandwidth,
             step=0.01,
             description="Bandwidth",
             readout_format=".2f",
-            **text_layout,
+            **slider_layout,
         )
         bandwidth_widget.observe(
             self._bandwidth_change_callback,
             names="value",
         )
 
-        sample_rate_widget = ipywidgets.BoundedFloatText(
-            min=0.1,
+        sample_rate_widget = ipywidgets.FloatSlider(
+            min=self.min_sample_rate,
             max=3.0,
             value=self.sample_rate,
             step=0.01,
             description="Sample rate",
             readout_format=".2f",
-            **text_layout,
+            **slider_layout,
         )
         sample_rate_widget.observe(
             self._sample_rate_change_callback,
             names="value",
         )
 
-        white_noise_widget = ipywidgets.BoundedFloatText(
+        white_noise_widget = ipywidgets.FloatSlider(
             min=0.0,
             max=0.2,
             value=self.white_noise_level,
             step=0.01,
             description="White noise level",
             readout_format=".2f",
-            **text_layout,
+            **slider_layout,
         )
         white_noise_widget.observe(
             self._white_noise_change_callback,
@@ -628,7 +546,7 @@ class SampledSpectra:
         filter_widget = ipywidgets.Dropdown(
             options=[
                 ("None", FilterMode.NONE),
-                ("Anti-alias", FilterMode.ANTI_ALIAS),
+                ("Lowpass", FilterMode.LOWPASS),
                 ("Bandpass", FilterMode.BANDPASS),
             ],
             value=self.filter,
@@ -650,140 +568,28 @@ class SampledSpectra:
         )
         widget_col_2 = ipywidgets.VBox(
             [
+                sample_rate_widget,
                 white_noise_widget,
-                filter_widget,
             ],
             layout=ipywidgets.Layout(width="90%"),
         )
-        widget_layout = ipywidgets.HBox(
-            [widget_col_1, sample_rate_widget, widget_col_2],
-            layout=ipywidgets.Layout(width="50%"),
+        dropdown_col = ipywidgets.VBox(
+            [
+                filter_widget,
+            ]
         )
-        widget_layout = ipywidgets.VBox([title_widget, widget_layout])
 
-        # Export as dictionary
-        widget = {
-            "centre_frequency": centre_frequency_widget,
-            "bandwidth": bandwidth_widget,
-            "sample_rate": sample_rate_widget,
-            "white_noise_level": white_noise_widget,
-            "filter": filter_widget,
-        }
+        widget_col_1.layout = ipywidgets.Layout(width="42%")
+        widget_col_2.layout = ipywidgets.Layout(width="42%")
+        dropdown_col.layout = ipywidgets.Layout(width="12%")
 
-        w = WidgetLayout(widget_layout, widget)
-        return w
-
-    # def _create_widgets(self):
-    #     """Create widgets for interactive operation."""
-    #     # Title
-    #     title = (
-    #         "Sampling - Repeated Spectra. Ref. Figs. 2-6, 2-7 and 2-8 "
-    #         'in Lyons, "Understanding Digital Signal Processing", '
-    #         "3rd ed. (2011)"
-    #     )
-    #     title_widget = ipywidgets.Label(title, style=dict(font_weight="bold"))
-
-    #     # Layouts definitions
-    #     text_layout = {
-    #         "continuous_update": False,
-    #         "layout": ipywidgets.Layout(width="90%"),
-    #         "style": {"description_width": "70%"},
-    #     }
-
-    #     dropdown_layout = {
-    #         "layout": ipywidgets.Layout(width="90%"),
-    #         "style": {"description_width": "40%"},
-    #     }
-
-    #     # Individual widgets
-    #     centre_frequency_widget = ipywidgets.FloatText(
-    #         min=0.0,
-    #         max=1.0,
-    #         value=self.f_centre,
-    #         step=0.1,
-    #         description="Centre frequency",
-    #         readout_format=".2f",
-    #         **text_layout,
-    #     )
-
-    #     bandwidth_widget = ipywidgets.FloatText(
-    #         min=0.0,
-    #         max=1.0,
-    #         value=self.bandwidth,
-    #         step=0.01,
-    #         description="Bandwidth",
-    #         readout_format=".2f",
-    #         **text_layout,
-    #     )
-    #     bandwidth_widget.observe(
-    #         self._bandwidth_change_callback,
-    #         names="value",
-    #     )
-
-    #     sample_rate_widget = ipywidgets.FloatText(
-    #         min=0.1,
-    #         max=3.0,
-    #         value=self.sample_rate,
-    #         step=0.01,
-    #         description="Sample rate",
-    #         readout_format=".2f",
-    #         **text_layout,
-    #     )
-
-    #     white_noise_widget = ipywidgets.FloatText(
-    #         min=0.0,
-    #         max=0.2,
-    #         value=0.0,
-    #         step=0.01,
-    #         description="White noise level",
-    #         readout_format=".3f",
-    #         **text_layout,
-    #     )
-
-    #     filter_widget = ipywidgets.Dropdown(
-    #         options=[
-    #             ("None", FilterMode.NONE),
-    #             ("Anti-alias", FilterMode.ANTI_ALIAS),
-    #             ("Bandpass", FilterMode.BANDPASS),
-    #         ],
-    #         value=FilterMode.NONE,
-    #         description="Filter",
-    #         **dropdown_layout,
-    #     )
-
-    #     # Arrange in columns and lines
-    #     widget_col_1 = ipywidgets.VBox(
-    #         [
-    #             centre_frequency_widget,
-    #             bandwidth_widget,
-    #         ],
-    #         layout=ipywidgets.Layout(width="90%"),
-    #     )
-
-    #     widget_col_2 = ipywidgets.VBox(
-    #         [
-    #             white_noise_widget,
-    #             filter_widget,
-    #         ],
-    #         layout=ipywidgets.Layout(width="90%"),
-    #     )
-
-    #     widget_layout = ipywidgets.HBox(
-    #         [widget_col_1, sample_rate_widget, widget_col_2],
-    #         layout=ipywidgets.Layout(width="50%"),
-    #     )
-
-    #     widget_layout = ipywidgets.VBox([title_widget, widget_layout])
-
-    #     # Export as dictionary
-    #     widget = {
-    #         "centre_frequency": centre_frequency_widget,
-    #         "bandwidth": bandwidth_widget,
-    #         "sample_rate": sample_rate_widget,
-    #         "white_noise_level": white_noise_widget,
-    #         "filter": filter_widget,
-    #     }
-
-    #     w = WidgetLayout(widget_layout, widget)
-
-    #     return w
+        widget_layout = ipywidgets.HBox(
+            [widget_col_1, widget_col_2, dropdown_col],
+            layout=ipywidgets.Layout(
+                width="95%",
+                display="flex",
+                gap="20px",
+                align_items="flex-start",
+            ),
+        )
+        return ipywidgets.VBox([title_widget, widget_layout])

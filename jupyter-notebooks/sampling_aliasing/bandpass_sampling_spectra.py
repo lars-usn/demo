@@ -140,6 +140,7 @@ class SampledSpectra:
     def sample_rate_allowed(self):
         """Create list allowed sample rates for selected frequency band."""
         m = np.arange(0, int(np.ceil(self.f_centre / self.bandwidth - 1 / 2)))
+
         with np.errstate(divide="ignore"):
             fs_min = (2 * self.f_centre + self.bandwidth) / (m + 1)
             fs_max = (2 * self.f_centre - self.bandwidth) / m
@@ -237,19 +238,17 @@ class SampledSpectra:
         s_filtered = s_continuous * self.anti_alias(self.frequency)
 
         # Repeated spectrum after sampling
-        replicas = self.sample_rate_replicas
-        s_repeated = np.zeros((len(replicas), len(s_filtered)))
         n_spectrum = len(s_filtered)
+        s_repeated = np.zeros((self.n_replicas, n_spectrum))
 
-        for k, f_shift in enumerate(replicas):
-            if f_shift != 0:
-                idx_shift = int(np.round(f_shift / self.df))
+        for k, replica in enumerate(self.unit_replicas):
+            idx_shift = int(np.rint(replica * self.sample_rate / self.df))
 
-                if 0 < idx_shift < n_spectrum:
-                    s_repeated[k, idx_shift:] = s_filtered[:-idx_shift]
+            if 0 < idx_shift < n_spectrum:
+                s_repeated[k, idx_shift:] = s_filtered[:-idx_shift]
 
-                elif -n_spectrum < idx_shift < 0:
-                    s_repeated[k, :idx_shift] = s_filtered[-idx_shift:]
+            elif -n_spectrum < idx_shift < 0:
+                s_repeated[k, :idx_shift] = s_filtered[-idx_shift:]
 
         s_summed = s_filtered + s_repeated.sum(axis=0)
 
@@ -353,13 +352,7 @@ class SampledSpectra:
             [], [], **LINEFORMATS["continuous"]
         )
 
-        # Scale and mark axes
-        for ax in axes:
-            ax.set(
-                xlim=(-self.f_max, self.f_max),
-                ylim=(0, 2.0),
-            )
-
+        # Mark axes
         titles = [
             "Physical Signal - Continous",
             "Continous Signal Spectrum Repeated at Sample Rate Intervals",

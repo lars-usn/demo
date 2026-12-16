@@ -3,42 +3,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import ipywidgets
-
-COLORS = {
-    "original": "C0",
-    "alias": "C1",
-    "reference": "C5",
-    "nyquist": "#DCE8D5",
-}
-
-LINEFORMATS = {
-    "original": {
-        "linestyle": ":",
-        "linewidth": 1.0,
-        "color": COLORS["original"],
-    },
-    "reference": {
-        "linestyle": ":",
-        "linewidth": 1.0,
-        "marker": "o",
-        "color": COLORS["reference"],
-    },
-    "filtered": {
-        "linestyle": "-",
-        "linewidth": 1.0,
-        "color": COLORS["original"],
-    },
-    "alias": {
-        "linestyle": "-",
-        "linewidth": 1.0,
-        "color": COLORS["alias"],
-    },
-    "marker": {
-        "linestyle": ":",
-        "linewidth": 1.0,
-        "color": "grey",
-    },
-}
+from sampling_settings import FilterMode, COLORS, LINEFORMATS, mirror_spectrum
 
 
 class SampledSpectra:
@@ -49,31 +14,36 @@ class SampledSpectra:
     def __init__(self, initialise_widgets=True):
 
         # Fixed parameters
-        self.n_samples = 1001
+        self.n_positive_samples = 2000
         self.f_max = 2.2  # Max. frequency to plot
-
-        self.rng = np.random.default_rng(42)
-        self.noise_samples = self.rng.standard_normal(self.n_samples)
 
         max_replica = int(np.ceil(2 * self.f_max))
         self.sample_rate_replicas = np.arange(-max_replica, max_replica + 1)
         self.n_replicas = len(self.sample_rate_replicas)
 
-        self.frequency, self.df = np.linspace(
-            -self.f_max,
+        self.positive_frequency, self.df = np.linspace(
+            0,
             self.f_max,
-            self.n_samples,
+            self.n_positive_samples,
             retstep=True,
         )
+        self.frequency = mirror_spectrum(
+            s=self.positive_frequency,
+            change_sign=True,
+        )
         self.mask_nyquist = np.abs(self.frequency) < 0.5
+
+        # White noise as fixed ranfdom numberg
+        self.rng = np.random.default_rng(42)
+        self.positive_noise = self.rng.standard_normal(self.n_positive_samples)
 
         # Changed during runtime
         self.bandwidth = 0.40  # Relative bandwidth
         self.f_ref = 0.25  # Reference frequency, for marker
         self.f_noise = 1.2  # Noise peak
-        self.noise_peak_width = 0.005  # Width of noise peak
-        self.white_noise_level = 0.02
-        self.noise_peak_amplitude = 0.7  # Height of noise peak
+        self.noise_peak_width = 0.02  # Width of noise peak
+        self.noise_peak_amplitude = 1.0  # Height of noise peak
+        self.white_noise_level = 0.0
 
         self.include_ref = False
         self.include_anti_alias = False
@@ -138,34 +108,25 @@ class SampledSpectra:
 
     @property
     def white_noise(self):
-        """Return a symmetric noise power spectrum."""
-        noise = np.abs(self.noise_samples)
-        idx_zero = np.abs(self.frequency).argmin()
-        noise[:idx_zero] = noise[-idx_zero:][::-1]
-
-        return self.white_noise_level * noise
+        """Define white noise to add to spectrum."""
+        return self.white_noise_level * mirror_spectrum(self.positive_noise)
 
     @property
     def noise_peak(self):
-        """Return a noise peak, symmetric around zero."""
-        idx_peak = np.abs(self.frequency - self.f_noise).argmin()
-        f_peak = self.frequency[idx_peak]
+        """Define unsymmetric signal to illustrate a noise peak."""
+        f = self.positive_frequency
+        mask = abs(f - self.f_noise) <= self.noise_peak_width / 2
+        f_diff = f[mask] - self.f_noise
 
-        f_diff = self.frequency - f_peak
-        idx = np.abs(f_diff) < self.noise_peak_width
-
-        noise = np.zeros_like(self.frequency)
-        noise[idx] += (
-            self.noise_peak_amplitude
-            / 2
-            * (1 + np.cos(np.pi * f_diff[idx] / self.noise_peak_width))
+        s = np.zeros_like(f)
+        noise_peak = self.noise_peak_amplitude * (
+            0.75 + 0.5 * f_diff / self.noise_peak_width
         )
 
-        # Replace lower half with mirrored copy of upper half
-        n_middle = self.n_samples // 2
-        noise[:n_middle] = noise[-n_middle:][::-1]
+        s[mask] = noise_peak
+        s = mirror_spectrum(s)
 
-        return noise
+        return s
 
     @property
     def anti_alias(self):
@@ -368,14 +329,6 @@ class SampledSpectra:
         title_widget = ipywidgets.HTML(
             f"<div style='font-weight:bold; font-size:120%;'>{title}</div>"
         )
-
-        # empty_widget = ipywidgets.Label(" ")
-
-        # # Layouts definitions
-        # textbox_layout = {
-        #     "layout": ipywidgets.Layout(width="98%"),
-        #     "style": {"description_width": "180px"},
-        # }
 
         slider_layout = {
             "continuous_update": True,

@@ -20,6 +20,8 @@ COLORS = {
     "original": "C0",
     "continuous": "C0",
     "alias": "C1",
+    "sampled": "C1",
+    "reconstructed": "C2",
     "reference": "C5",
     "nyquist": "#DCE8D5",
     "marker": "C0",
@@ -53,6 +55,11 @@ LINEFORMATS = {
         "marker": "o",
         "color": COLORS["reference"],
     },
+    "background": {
+        "linestyle": "-", 
+        "linewidth": 0.8,
+    },
+
     "marker": {
         "linestyle": ":",
         "linewidth": 1.0,

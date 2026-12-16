@@ -6,18 +6,7 @@ import matplotlib.pyplot as plt
 import ipywidgets as widgets
 from matplotlib.patches import Rectangle
 
-LINEFORMATS = {
-    "background": {"linestyle": "-", "linewidth": 0.8},
-}
-
-COLORS = {
-    "original": "C0",
-    "sampled": "C1",
-    "reconstructed": "C2",
-    "aliased": "C3",
-    "nyquist": "C2",
-}
-
+from sampling_settings import COLORS, LINEFORMATS
 
 class FrequencyAliasSignal:
     """Demonstration of aliasing in the time- and frequency domains.

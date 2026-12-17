@@ -504,7 +504,7 @@ class SampledSpectra:
         widget_layout = ipywidgets.HBox(
             [widget_col_1, widget_col_2, dropdown_col],
             layout=ipywidgets.Layout(
-                width="95%",
+                width="70%",
                 display="flex",
                 gap="20px",
                 align_items="flex-start",

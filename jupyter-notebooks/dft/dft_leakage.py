@@ -69,13 +69,14 @@ class Signal:
         self.phase = 0  # Phase [radians]
         self.f_in = 2.3  # Incoming frequency [rel DFT bin]
         self.m = 2  # Bin to show
-        self.show_dtft = False  # Display DTFT spectrum
+        self.show_dtft = True  # Display DTFT spectrum
 
         if initialise_graphs:
             self.fig, self.axes, self.graphs = self._initialise_graphs()
+            self.update_graphs()
 
         if create_widgets:
-            self.widget = self._create_widgets()
+            self.widget_layout = self._create_widgets()
 
     def s_in(self, n):
         """Create incoming signal as array."""
@@ -105,7 +106,7 @@ class Signal:
         ma = np.arange(self.n_samples)
         X = np.zeros_like(ma, dtype=np.complex64)
 
-        for m in ma:
+        for m in np.arange(self.n_samples):
             e = np.exp(-2j * pi * n * m / self.n_samples)
             X[m] = np.sum(self.s_in(n) * e, axis=0)
 
@@ -138,106 +139,9 @@ class Signal:
 
         return X, m
 
-    def display(self):
-        """Plot all signals and spectra."""
-
-        for ax in self.ax_time + self.ax_dft:
-            # Clear old lines
-            for art in list(ax.lines):
-                art.remove()
-            for art in list(ax.collections):
-                art.remove()
-            for art in list(ax.patches):
-                art.remove()
-
-            # Add common lines
-            ax.axhline(y=0, color="gray")
-
-        # Incoming signal, time domain
-        self.ax_time[0].plot(
-            self.n_interpolated,
-            self.s_in(self.n_interpolated),
-            **LINEFORMATS["incoming"],
-            label="Incoming signal",
-        )
-
-        # Reconstructed signals from DFT
-        xp = self.partial_waves(self.n_interpolated)
-        self.ax_time[0].plot(
-            self.n_interpolated,
-            np.transpose(xp),
-            **LINEFORMATS["partial"],
-        )
-        self.ax_time[0].plot(
-            self.n_interpolated,
-            xp[self.m],
-            **LINEFORMATS["marker"],
-            label="Selected DFT bin",
-        )
-
-        # DFT bins
-        X = self.dft()
-        self.ax_dft[0].stem(
-            np.abs(X),
-            basefmt=COLORS["baseline"],
-        )
-        self.ax_dft[1].stem(
-            np.degrees(np.angle(X)),
-            basefmt=COLORS["baseline"],
-        )
-
-        # Mark reference bin
-        for k in range(2):
-            self.ax_dft[k].axvline(
-                x=self.m,
-                **LINEFORMATS["marker"],
-            )
-
-        # DTFT curve as background for DFT
-
-        if self.show_dtft:
-            X, mi = self.dtft()
-            dtft_curve = {
-                **LINEFORMATS["dtft"],
-                "label": "DTFT, continous",
-            }
-
-            self.ax_dft[0].plot(mi, np.abs(X), **dtft_curve)
-            self.ax_dft[1].plot(mi, np.degrees(np.angle(X)), **dtft_curve)
-            self.ax_time[0].legend()
-
-        # Legends for all plots
-
-        self.ax_dft[0].legend()
-        return 0
-
-    # Simple interactive operation
-    def interact(self, k=None, m=None, show_dtft=None):
-        """Scale inputs and  display results.
-
-        For interactive operation.
-        Existing values are used if a parameter is omitted.
-
-        Parameters
-        ----------
-        k : float, optional
-            Frequency of incoming wave, rel. DFT component number
-        m : int, optional
-            DFT component to show
-        show_dtft  : int, optional
-            Display DTFT spectrum
-        """
-        if k is not None:
-            self.f_in = k
-        if m is not None:
-            self.m = m
-        if show_dtft is not None:
-            self.show_dtft = show_dtft
-        # Display result in graphs
-        self.display()
-
-        return
-
+    # ------------------------------------------------------------
+    # Graph display
+    # ------------------------------------------------------------
     def _initialise_graphs(self):
         """Initialise graphs for signals and spectra."""
 
@@ -273,6 +177,10 @@ class Signal:
                 xlabel="m",
                 xlim=n_range,
             )
+
+        axes["magnitude"].set(
+            ylim=(0, self.n_samples / 2 + 1),
+        )
 
         axes["phase"].set(
             ylim=(-180, 180),
@@ -324,14 +232,14 @@ class Signal:
         graphs["magnitude"] = axes["magnitude"].stem(
             [0],
             [0],
-            linefmt=COLORS["incoming"],
+            linefmt=COLORS["partial"],
             basefmt=COLORS["baseline"],
         )
 
         graphs["phase"] = axes["phase"].stem(
             [0],
             [0],
-            linefmt=COLORS["incoming"],
+            linefmt=COLORS["partial"],
             basefmt=COLORS["baseline"],
         )
 
@@ -342,6 +250,7 @@ class Signal:
         # Extend the graphs to several cycles
         # For display only, not used in calculations
 
+        # Time domain
         self.graphs["incoming"].set_data(
             self.n_interpolated,
             self.s_in(self.n_interpolated),
@@ -360,7 +269,68 @@ class Signal:
                 y,
             )
 
+        # Frequency domain
+        # DFT bins
+        X = self.dft()
+        self._display_stem_plot(
+            self.graphs["magnitude"],
+            y=np.abs(X),
+        )
+
+        self._display_stem_plot(
+            self.graphs["phase"],
+            y=np.degrees(np.angle(X)),
+        )
+
+        # DTFT curve
+        if self.show_dtft:
+            Xi, mi = self.dtft()
+            self.graphs["dtft_magnitude"].set_data(
+                mi,
+                np.abs(Xi),
+            )
+
+            self.graphs["dtft_phase"].set_data(
+                mi,
+                np.degrees(np.angle(Xi)),
+            )
+
+            self.axes["magnitude"].legend()
+
+        for graph in [
+            self.graphs["dtft_magnitude"],
+            self.graphs["dtft_phase"],
+        ]:
+            graph.set_visible(self.show_dtft)
+
         self.fig.canvas.draw_idle()
+
+    def _display_stem_plot(self, graph, x=None, y=None, base=0):
+        """Update values on a stem-plot.
+
+        Parameters
+        ----------
+        graph : StemContainer
+            Plot values returned from stem-command
+        x : 1D array of float
+            x-values
+        y : 1D array of float
+            y-values
+        """
+        markerline, stemlines, baseline = graph
+
+        if x is None:
+            x = np.arange(len(y))
+
+        baseline.set_data(
+            [x[0], x[-1]],
+            [base, base],
+        )
+
+        markerline.set_data(x, y)
+        stemlines.set_segments(
+            [[[xi, base], [xi, yi]] for xi, yi in zip(x, y)]
+        )
 
     # --------------------------------------------------------------
     # Widgets and callbacks
@@ -390,7 +360,7 @@ class Signal:
 
         # Layouts definitions
         slider_layout = {
-            "continuous_update": False,
+            "continuous_update": True,
             "layout": widgets.Layout(width="60%"),
             "style": {"description_width": "25%"},
         }
@@ -415,7 +385,8 @@ class Signal:
         )
 
         show_dtft_widget = widgets.Checkbox(
-            value=False, description="Display DTFT spectrum"
+            value=self.show_dtft,
+            description="Display DTFT spectrum",
         )
 
         # Observers
@@ -438,17 +409,11 @@ class Signal:
         widget_line = widgets.HBox(
             [incoming_frequency_widget, show_dtft_widget]
         )
-        widget_layout = widgets.VBox(
-            [title_widget, widget_line, selected_coefficient_widget]
+
+        return widgets.VBox(
+            [
+                title_widget,
+                widget_line,
+                selected_coefficient_widget,
+            ]
         )
-
-        # Export as dictionary
-        widget = {
-            "m": selected_coefficient_widget,
-            "k": incoming_frequency_widget,
-            "show_dtft": show_dtft_widget,
-        }
-
-        w = WidgetLayout(widget_layout, widget)
-
-        return w

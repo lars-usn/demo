@@ -8,18 +8,22 @@ from scipy.fft import fft, fftshift, fftfreq
 from scipy.signal import square, sawtooth
 import matplotlib.pyplot as plt
 import ipywidgets
-from enum import IntEnum
+from enum import Enum
 
 N_COLORS = 10
 COLORS = {
     "original": "C0",
     "partial": [f"C{k}" for k in range(N_COLORS)],
+    "time_background": "#DCECF5",
+    "frequency_background": "#DFF2E3",
+    "background": "#E8F3FA",
+    "baseline": "0.65",
 }
 
 MAX_COEFF = 20
 
 
-class Waveforms(IntEnum):
+class Waveforms(Enum):
     SQUARE = 0
     TRIANGLE = 1
     SAWTOOTH = 2
@@ -53,9 +57,7 @@ class FourierSynthesis:
 
         # Initialise display
         if initialise_graphs:
-            self.fig, self.axes_time, self.axes_freq, self.graphs = (
-                self._initialise_graphs()
-            )
+            self.fig, self.axes, self.graphs = self._initialise_graphs()
             self.update_graphs()
 
         if create_widgets:
@@ -182,50 +184,63 @@ class FourierSynthesis:
         """Initialise graphs for signals and spectra."""
 
         # Define figure and axes
-        fig = plt.figure(
-            figsize=[12, 6],
-            constrained_layout=True,
-            num="Fourier Synthesis",
+        figure_name = "Fourier Synthesis"
+        plt.close(figure_name)
+
+        fig, axes = plt.subplot_mosaic(
+            [
+                ["original", "magnitude"],
+                ["original", "magnitude"],
+                ["partial", "magnitude"],
+                ["partial", "phase"],
+                ["summed", "phase"],
+                ["summed", "phase"],
+            ],
+            figsize=(12, 6),
+            layout="constrained",
+            num=figure_name,
         )
 
-        n_plots = 3
-        axes_time = [
-            fig.add_subplot(n_plots, 2, 2 * k + 1) for k in range(n_plots)
-        ]
-        axes_freq = [fig.add_subplot(n_plots, 2, 2 * k + 4) for k in range(2)]
-
+        print(axes)
         # Scales and labels
-        axes_time[0].set_title("Original signal")
-        axes_time[1].set_title("Harmonic components")
-        axes_time[2].set_title("Reconstructed signal")
-        axes_freq[0].set_title("Magnitude")
-        axes_freq[1].set_title(r"Phase [$\pi$ radians]")
-
-        for ax in axes_time + axes_freq:
-            ax.axhline(y=0, color="gray")
+        axes["original"].set_title("Original signal")
+        axes["partial"].set_title("Harmonic components")
+        axes["summed"].set_title("Reconstructed signal")
+        axes["magnitude"].set_title("Magnitude")
+        axes["phase"].set_title(r"Phase [$\pi$ radians]")
 
         s_max = 1.5
-        for ax in axes_time:
-            ax.set(
-                xlim=(0, self.display_cycles),
-                ylim=(-s_max, s_max),
-            )
 
-        for ax in axes_freq:
-            ax.set(xlim=(-MAX_COEFF, MAX_COEFF))
-            ax.axvline(x=0, color="grey")
+        for name, ax in axes.items():
+            if name in ("original", "partial", "summed"):
+                ax.set(
+                    xlim=(0, self.display_cycles),
+                    ylim=(-s_max, s_max),
+                    facecolor=COLORS["time_background"],
+                )
+                ax.grid(True, color="white", linewidth=1.0)
+            else:
+                ax.set(
+                    xlim=(-MAX_COEFF, MAX_COEFF),
+                    facecolor=COLORS["frequency_background"],
+                )
+                ax.axvline(x=0, color=COLORS["baseline"])
+                ax.grid(True, color="white", linewidth=1.0)
 
-        axes_freq[0].set_ylim(0, s_max / 2)
-        axes_freq[1].set_ylim(-1.1, 1.1)
+            ax.axhline(y=0, color=COLORS["baseline"])
+
+        axes["magnitude"].set_ylim(0, s_max / 2)
+        axes["phase"].set_ylim(-1.1, 1.1)
 
         # Define empty graphs
         graphs = {}
-        (graphs["original"],) = axes_time[0].plot(
+
+        (graphs["original"],) = axes["original"].plot(
             [], [], color=COLORS["original"]
         )
 
         graphs["partial"] = [
-            axes_time[1].plot(
+            axes["partial"].plot(
                 [],
                 [],
                 linestyle="-",
@@ -234,19 +249,25 @@ class FourierSynthesis:
             for k in range(MAX_COEFF + 1)
         ]
 
-        (graphs["summed"],) = axes_time[2].plot(
+        (graphs["summed"],) = axes["summed"].plot(
             [], [], color=COLORS["original"]
         )
 
-        graphs["magnitude"] = axes_freq[0].stem(
-            [0], [0], linefmt=COLORS["original"]
+        graphs["magnitude"] = axes["magnitude"].stem(
+            [0],
+            [0],
+            linefmt=COLORS["original"],
+            basefmt=COLORS["baseline"],
         )
 
-        graphs["phase"] = axes_freq[1].stem(
-            [0], [0], linefmt=COLORS["original"]
+        graphs["phase"] = axes["phase"].stem(
+            [0],
+            [0],
+            linefmt=COLORS["original"],
+            basefmt=COLORS["baseline"],
         )
 
-        return fig, axes_time, axes_freq, graphs
+        return fig, axes, graphs
 
     # --------------------------------------------------------------
     # Widgets and callbacks
@@ -381,13 +402,13 @@ class FourierSynthesis:
                 phase_widget,
                 offset_widget,
             ],
-            layout=ipywidgets.Layout(width="30%"),
+            layout=ipywidgets.Layout(width="40%"),
         )
 
         widget_layout = ipywidgets.HBox(
             [widget_col_1, n_coeff_widget],
             layout=ipywidgets.Layout(
-                width="70%",
+                width="60%",
                 display="flex",
                 gap="20px",
                 align_items="flex-start",

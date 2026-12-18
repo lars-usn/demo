@@ -67,9 +67,9 @@ class Signal:
         # Changed during runtime
         self.amplitude = 1.0  # Amplitude
         self.phase = 0  # Phase [radians]
-        self.f_in = 2.3  # Incoming frequency [rel DFT bin]
+        self.f_in = 2.0  # Incoming frequency [rel DFT bin]
         self.m = 2  # Bin to show
-        self.show_dtft = True  # Display DTFT spectrum
+        self.show_dtft = False  # Display DTFT spectrum
 
         if initialise_graphs:
             self.fig, self.axes, self.graphs = self._initialise_graphs()
@@ -243,6 +243,14 @@ class Signal:
             basefmt=COLORS["baseline"],
         )
 
+        graphs["marked_bin"] = [
+            ax.axvline(
+                x=0,
+                **LINEFORMATS["partial"],
+            )
+            for ax in [axes["magnitude"], axes["phase"]]
+        ]
+
         return fig, axes, graphs
 
     def update_graphs(self):
@@ -281,6 +289,9 @@ class Signal:
             self.graphs["phase"],
             y=np.degrees(np.angle(X)),
         )
+
+        for line in self.graphs["marked_bin"]:
+            line.set_xdata([self.m, self.m])
 
         # DTFT curve
         if self.show_dtft:

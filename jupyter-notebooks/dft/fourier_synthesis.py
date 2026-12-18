@@ -201,7 +201,6 @@ class FourierSynthesis:
             num=figure_name,
         )
 
-        print(axes)
         # Scales and labels
         axes["original"].set_title("Original signal")
         axes["partial"].set_title("Harmonic components")

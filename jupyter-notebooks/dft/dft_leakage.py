@@ -5,7 +5,7 @@
 from math import pi
 import numpy as np
 import matplotlib.pyplot as plt
-import ipywidgets as widgets
+import ipywidgets
 
 COLORS = {
     "incoming": "C1",
@@ -32,6 +32,12 @@ LINEFORMATS = {
         "linestyle": "-",
         "linewidth": 1.5,
         "color": COLORS["marker"],
+    },
+    "bin_marker": {
+        "linestyle": ":",
+        "linewidth": 1.5,
+        "color": COLORS["marker"],
+        "alpha": 1.0,
     },
     "partial": {
         "linestyle": "-",
@@ -246,7 +252,7 @@ class Signal:
         graphs["marked_bin"] = [
             ax.axvline(
                 x=0,
-                **LINEFORMATS["partial"],
+                **LINEFORMATS["bin_marker"],
             )
             for ax in [axes["magnitude"], axes["phase"]]
         ]
@@ -367,25 +373,30 @@ class Signal:
         """Create widgets for interactive operation."""
         # Title
         title = "DFT leakage"
-        title_widget = widgets.Label(title, style=dict(font_weight="bold"))
+        title_widget = ipywidgets.Label(title, style=dict(font_weight="bold"))
 
         # Layouts definitions
         slider_layout = {
             "continuous_update": True,
-            "layout": widgets.Layout(width="60%"),
-            "style": {"description_width": "25%"},
+            "layout": ipywidgets.Layout(width="95%"),
+            "style": {"description_width": "120px"},
         }
 
+        text_layout = {
+            "continuous_update": False,
+            "layout": ipywidgets.Layout(width="95%"),
+            "style": {"description_width": "160px"},
+        }
         # Individual widgets
-        selected_coefficient_widget = widgets.IntSlider(
+        selected_coefficient_widget = ipywidgets.BoundedIntText(
             min=0,
-            max=self.n_samples / 2,
+            max=self.n_samples // 2,
             value=self.m,
             description="Selected coefficient  $m$",
-            **slider_layout,
+            **text_layout,
         )
 
-        incoming_frequency_widget = widgets.FloatSlider(
+        incoming_frequency_widget = ipywidgets.FloatSlider(
             min=0,
             max=self.n_samples / 2,
             value=self.f_in,
@@ -395,7 +406,7 @@ class Signal:
             **slider_layout,
         )
 
-        show_dtft_widget = widgets.Checkbox(
+        show_dtft_widget = ipywidgets.Checkbox(
             value=self.show_dtft,
             description="Display DTFT spectrum",
         )
@@ -417,14 +428,29 @@ class Signal:
         )
 
         # Widget display
-        widget_line = widgets.HBox(
-            [incoming_frequency_widget, show_dtft_widget]
+        widget_col_1 = ipywidgets.VBox(
+            [
+                incoming_frequency_widget,
+            ],
+            layout=ipywidgets.Layout(width="70%"),
+        )
+        widget_col_2 = ipywidgets.VBox(
+            [
+                selected_coefficient_widget,
+                show_dtft_widget,
+            ],
+            layout=ipywidgets.Layout(width="10%"),
+        )
+        widget_line = ipywidgets.HBox(
+            [
+                widget_col_1,
+                widget_col_2,
+            ]
         )
 
-        return widgets.VBox(
+        return ipywidgets.VBox(
             [
                 title_widget,
                 widget_line,
-                selected_coefficient_widget,
             ]
         )

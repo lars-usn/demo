@@ -39,14 +39,6 @@ LINEFORMATS = {
 }
 
 
-class WidgetLayout:
-    """Container for widgets and layout."""
-
-    def __init__(self, layout, widget):
-        self.layout = layout
-        self.widget = widget
-
-
 class StepResponse:
     """Demonstration of first order system step response.
 
@@ -65,11 +57,13 @@ class StepResponse:
         self.t_min = -0.7  # Minimum time on plot
         self.t_max = 30  # Maximum time on plot
         self.n_t = 300  # Number of points in time vectors
-        self.time = np.linspace(self.t_min, self.t_max, self.n_t)
         self.time = np.r_[self.t_min, np.linspace(0, self.t_max, self.n_t)]
 
         self.tau_display = np.arange(1, 10)
-        self.tau_text = [rf"  {k}$\tau$  " for k in self.tau_display]
+        self.tau_text = [
+            r"  $\tau$  " if k == 1 else rf"  ${k}\tau$  "
+            for k in self.tau_display
+        ]
 
         if initialise_graphs:
             self.fig, self.ax, self.graphs = self.initialise_graphs()
@@ -96,17 +90,16 @@ class StepResponse:
         nd_array : Step response at selected time points
         """
 
-        s = self.s_0 * np.ones_like(t)
+        s = np.full_like(t, self.s_0, dtype=float)
 
-        idx_positive = t > 0
-        t_positive = t[idx_positive]
+        idx = t > 0
 
-        s[idx_positive] = (
-            self.s_inf * np.ones_like(t_positive)
-            if self.tau == 0
-            else self.s_inf
-            - (self.s_inf - self.s_0) * np.exp(-t_positive / self.tau)
-        )
+        if self.tau == 0:
+            s[idx] = self.s_inf
+        else:
+            s[idx] = self.s_inf - (self.s_inf - self.s_0) * np.exp(
+                -t[idx] / self.tau
+            )
 
         return s
 
@@ -136,10 +129,10 @@ class StepResponse:
 
         graphs["limits"] = [
             ax.axhline(
-                y=0,
+                y=s,
                 **LINEFORMATS["limits"],
             )
-            for _ in range(2)
+            for s in (self.s_0, self.s_inf)
         ]
 
         graphs["taumarker"] = ax.axvline(x=0, **LINEFORMATS["taumarker"])
@@ -184,6 +177,8 @@ class StepResponse:
 
         self.scale_graphs()
 
+        self.fig.canvas.draw_idle()
+
     def scale_graphs(self):
         """Scale time anc response axes."""
         ds = abs(self.s_inf - self.s_0)
@@ -218,7 +213,7 @@ class StepResponse:
     def _create_widgets(self):
         """Create widgets for interactive operation."""
         title_widget = ipywidgets.Label(
-            "First Order System Frequency Response",
+            "First Order System Step Response",
             style=dict(font_weight="bold"),
         )
 
@@ -240,7 +235,6 @@ class StepResponse:
             max=10,
             step=0.5,
             description="Initial value ",
-            readout_format=".1f",
             **text_layout,
         )
         s_0_widget.observe(
@@ -254,7 +248,6 @@ class StepResponse:
             value=self.s_inf,
             step=0.5,
             description="Final value ",
-            readout_format=".1f",
             **text_layout,
         )
         s_inf_widget.observe(

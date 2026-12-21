@@ -10,7 +10,7 @@ import ipywidgets
 
 COLORS = {
     "response": "C0",
-    "taumarker": "C1",
+    "taumarker": "C0",
     "limits": "0.65",
 }
 
@@ -23,7 +23,7 @@ LINEFORMATS = {
     "response_markers": {
         "linestyle": "None",
         "marker": "o",
-        "markersize": 10,
+        "markersize": 6,
         "color": COLORS["response"],
     },
     "taumarker": {
@@ -65,21 +65,23 @@ class StepResponse:
         self.t_min = -0.7  # Minimum time on plot
         self.t_max = 30  # Maximum time on plot
         self.n_t = 300  # Number of points in time vectors
-
         self.time = np.linspace(self.t_min, self.t_max, self.n_t)
+        self.time = np.r_[self.t_min, np.linspace(0, self.t_max, self.n_t)]
+
+        self.tau_display = np.arange(1, 10)
+        self.tau_text = [rf"  {k}$\tau$  " for k in self.tau_display]
 
         if initialise_graphs:
             self.fig, self.ax, self.graphs = self.initialise_graphs()
+            self.update_graphs()
 
         if create_widgets:
-            self.widget = self._create_widgets()
-
-        return
+            self.widget_layout = self._create_widgets()
 
     @property
     def t_tau(self):
         """Time vector at integer no of time constants."""
-        return self.tau * np.arange(1, 10)
+        return self.tau * self.tau_display
 
     def step_response(self, t):
         """Calculate step response.
@@ -142,6 +144,19 @@ class StepResponse:
 
         graphs["taumarker"] = ax.axvline(x=0, **LINEFORMATS["taumarker"])
 
+        graphs["tau_text"] = [
+            ax.text(
+                0,
+                0,
+                self.tau_text[k],
+                color=COLORS["response"],
+                clip_on=True,
+                va="bottom",
+                ha="right",
+            )
+            for k in range(len(self.tau_display))
+        ]
+
         ax.grid(True)
 
         return fig, ax, graphs
@@ -153,10 +168,14 @@ class StepResponse:
             self.step_response(self.time),
         )
 
+        t_tau = self.t_tau
+        s_tau = self.step_response(t_tau)
         self.graphs["response_markers"].set_data(
-            self.t_tau,
-            self.step_response(self.t_tau),
+            t_tau,
+            s_tau,
         )
+        for g, x, y in zip(self.graphs["tau_text"], t_tau, s_tau):
+            g.set_position((x, y))
 
         self.graphs["taumarker"].set_xdata([self.tau, self.tau])
 
@@ -168,58 +187,34 @@ class StepResponse:
     def scale_graphs(self):
         """Scale time anc response axes."""
         ds = abs(self.s_inf - self.s_0)
+        if ds == 0:
+            return
+
         s_min = min(self.s_inf, self.s_0) - 0.1 * ds
         s_max = max(self.s_inf, self.s_0) + 0.1 * ds
         self.ax.set_ylim(s_min, s_max)
 
-    def display(self):
-        """Plot result in graph."""
-        for art in list(self.ax.lines):
-            art.remove()
-        for art in list(self.ax.texts):
-            art.remove()
+    # --------------------------------------------------------------
+    # Widgets and callbacks
+    # --------------------------------------------------------------
 
-        # Response at integer no. of time constants
-        t_tau = self.tau * np.arange(1, 10)
-        s_tau = self._calc_response(t_tau)
+    # Callbacks
+    def _s_0_widget_change_callback(self, change):
+        """Update initial value from widget."""
+        self.s_0 = change["new"]
+        self.update_graphs()
 
-        self.ax.plot(self.t(), self.s(), "-", color="C0")
-        self.ax.plot(t_tau, s_tau, "o", color="C0")
-        self.ax.axvline(x=self.tau, color="C1", linestyle="--")
-        self.ax.axhline(y=self.s_0, color="gray", linestyle="-")
-        self.ax.axhline(y=self.s_inf, color="gray", linestyle="-")
-        self.ax.grid(True)
+    def _s_inf_widget_change_callback(self, change):
+        """Update final value from widget."""
+        self.s_inf = change["new"]
+        self.update_graphs()
 
-        for k in range(len(t_tau)):
-            self.ax.text(
-                t_tau[k],
-                s_tau[k],
-                rf"   {k+1}$\tau$   ",
-                color="C0",
-                clip_on=True,
-                va="bottom",
-                ha="right",
-            )
+    def _tau_widget_change_callback(self, change):
+        """Update time constant from widget."""
+        self.tau = change["new"]
+        self.update_graphs()
 
-        ds = abs(self.s_inf - self.s_0)
-        s_min = min(self.s_inf, self.s_0) - 0.1 * ds
-        s_max = max(self.s_inf, self.s_0) + 0.1 * ds
-        self.ax.set_ylim(s_min, s_max)
-
-        return 0
-
-    def interact(self, tau=None, s_0=None, s_inf=None):
-        """Set values and call plotting function."""
-        if tau is not None:
-            self.tau = tau
-        if s_0 is not None:
-            self.s_0 = s_0
-        if s_inf is not None:
-            self.s_inf = s_inf
-
-        self.display()
-        return
-
+    # Callbacks
     def _create_widgets(self):
         """Create widgets for interactive operation."""
         title_widget = ipywidgets.Label(
@@ -229,54 +224,85 @@ class StepResponse:
 
         slider_layout = {
             "continuous_update": True,
-            "layout": ipywidgets.Layout(width="50%"),
-            "style": {"description_width": "20%"},
+            "layout": ipywidgets.Layout(width="95%"),
+            "style": {"description_width": "180px"},
         }
 
         text_layout = {
             "continuous_update": True,
-            "layout": ipywidgets.Layout(width="70%"),
-            "style": {"description_width": "50%"},
+            "layout": ipywidgets.Layout(width="95%"),
+            "style": {"description_width": "100px"},
         }
 
-        s_0_widget = ipywidgets.FloatText(
+        s_0_widget = ipywidgets.BoundedFloatText(
+            value=self.s_0,
             min=-10,
             max=10,
-            value=0,
             step=0.5,
             description="Initial value ",
             readout_format=".1f",
             **text_layout,
         )
+        s_0_widget.observe(
+            self._s_0_widget_change_callback,
+            names="value",
+        )
 
-        s_inf_widget = ipywidgets.FloatText(
+        s_inf_widget = ipywidgets.BoundedFloatText(
             min=-10,
             max=10,
-            value=1,
+            value=self.s_inf,
             step=0.5,
             description="Final value ",
             readout_format=".1f",
             **text_layout,
         )
+        s_inf_widget.observe(
+            self._s_inf_widget_change_callback,
+            names="value",
+        )
 
         tau_widget = ipywidgets.FloatSlider(
             min=0,
             max=10,
-            value=3,
+            value=self.tau,
             step=0.1,
             description="Time constant [s]",
             readout_format=".1f",
             **slider_layout,
         )
+        tau_widget.observe(
+            self._tau_widget_change_callback,
+            names="value",
+        )
 
-        widget_layout = ipywidgets.VBox([s_0_widget, s_inf_widget])
-        widget_layout = ipywidgets.HBox([widget_layout, tau_widget])
+        # Arrange in columns and lines
+        left_col = ipywidgets.VBox(
+            [
+                s_0_widget,
+                s_inf_widget,
+            ],
+        )
+        right_col = ipywidgets.VBox(
+            [
+                tau_widget,
+            ],
+        )
 
-        widget_layout = ipywidgets.VBox([title_widget, widget_layout])
+        left_col.layout = ipywidgets.Layout(width="15%")
+        right_col.layout = ipywidgets.Layout(width="75%")
 
-        # Export as dictionary
-        widget = {"tau": tau_widget, "s_0": s_0_widget, "s_inf": s_inf_widget}
+        widget_layout = ipywidgets.HBox(
+            [
+                left_col,
+                right_col,
+            ],
+            layout=ipywidgets.Layout(
+                width="80%",
+                display="flex",
+                gap="20px",
+                align_items="flex-start",
+            ),
+        )
 
-        w = WidgetLayout(widget_layout, widget)
-
-        return w
+        return ipywidgets.VBox([title_widget, widget_layout])

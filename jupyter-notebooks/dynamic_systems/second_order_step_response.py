@@ -184,31 +184,36 @@ class StepResponse:
 
         return fig, ax, graphs
 
+    def _set_timeconstant_text(self, g, t_val, t_symbol):
+        g[0].set_xdata([t_val, t_val])
+        g[1].set(
+            x=t_val,
+            text=f" {t_symbol} = {t_val:.2f} s ",
+        )
+
     def update_graphs(self):
         """Update values of plots."""
         self.graphs["response"].set_data(
             self.time,
             self.step_response(self.time),
         )
-
-        self.graphs["t0_marker"].set_xdata([self.T0, self.T0])
-        self.graphs["t0_text"].set(
-            x=self.T0,
-            text=f" $T_0$ = {self.T0:.2g} s ",
+        self._set_timeconstant_text(
+            [self.graphs["t0_marker"], self.graphs["t0_text"]],
+            self.T0,
+            "$T_0$",
         )
 
         is_undercritical = int(self.undercritical)
 
-        self.graphs["td_marker"].set_visible(is_undercritical)
-        self.graphs["td_text"].set_visible(is_undercritical)
-
         if is_undercritical:
-            x = self.Td
-            self.graphs["td_marker"].set_xdata([x, x])
-            self.graphs["td_text"].set(
-                x=x,
-                text=f" $T_d$ = {self.Td:.2g} s ",
+            self._set_timeconstant_text(
+                [self.graphs["td_marker"], self.graphs["td_text"]],
+                self.Td,
+                "$T_d$",
             )
+
+        for g in [self.graphs["td_marker"], self.graphs["td_text"]]:
+            g.set_visible(is_undercritical)
 
         self.graphs["critical"].set_text(CRITICAL_TEXT[is_undercritical])
         self.graphs["critical"].get_bbox_patch().set_facecolor(
@@ -247,7 +252,7 @@ class StepResponse:
             max=4,
             value=self.f0,
             step=0.1,
-            description="Resonance Frequency [Hz]",
+            description="Natural Frequency [Hz]",
             readout_format=".1f",
             **slider_layout,
         )

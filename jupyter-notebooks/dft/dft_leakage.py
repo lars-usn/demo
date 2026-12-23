@@ -47,16 +47,8 @@ LINEFORMATS = {
 }
 
 
-class WidgetLayout:
-    """Container for widgets and layout."""
-
-    def __init__(self, layout, widget):
-        self.layout = layout
-        self.widget = widget
-
-
-class Signal:
-    """Demonstation of Fourier synthesis.
+class DFTLeakage:
+    """Demonstration of Fourier synthesis.
 
     All calculations and plotting routines are contained in this class
     """
@@ -91,17 +83,26 @@ class Signal:
         )
         return s
 
-    def partial_waves(self, n):
-        """Calculate interpolated sinusoids for DFT bins."""
-        # Use lower half of spectrum, unique part
-        m_max = int(np.ceil((self.n_samples / 2)))
+    def partial_waves(self, f, X):
+        """Calculate interpolated sinusoids for DFT bins.
 
-        X = self.dft()
-        xc = [
-            X[m] * np.exp(2j * pi * n * m / self.n_samples)
-            for m in np.arange(m_max + 1)
-        ]
+        Parameters
+        ----------
+        f : float
+            Frequency cpmponent to show
+        X : Numpy 1D array of complex
+            DFT of signal
+        """
+        m = np.arange(self.n_curves)
+
+        xc = np.array(
+            [X[k] * np.exp(2j * pi * k * f / self.n_samples) for k in m]
+        )
+
         x = 2 / self.n_samples * np.real(xc)
+
+        x[0] /= 2
+        x[-1] /= 2
 
         return x
 
@@ -116,7 +117,8 @@ class Signal:
             e = np.exp(-2j * pi * n * m / self.n_samples)
             X[m] = np.sum(self.s_in(n) * e, axis=0)
 
-        X[np.where(np.abs(X) < 1e-4)] = 0
+        threshold = 1e-4 * np.max(np.abs(X))
+        X[np.abs(X) < threshold] = 0
 
         return X
 
@@ -128,7 +130,7 @@ class Signal:
         return np.divide(nr, dr, out=np.full_like(nr, N), where=dr != 0)
 
     def dtft(self):
-        """Discrete time Fourier transform for frequency k.
+        """Discrete time Fourier transform (DTFT).
 
         Using the analytical solution in the frequency domain,
         the  Dirichlet-kernel
@@ -137,11 +139,16 @@ class Signal:
         N = self.n_samples
 
         Xi = [
-            np.exp(-1j * pi * (N - 1) / N * (m - f)) * self.dirichlet(f - m, N)
-            for f in [self.f_in, -self.f_in]
+            np.exp(1j * phase)
+            * np.exp(-1j * pi * (N - 1) / N * (m - f))
+            * self.dirichlet(f - m, N)
+            for f, phase in [
+                (self.f_in, self.phase),
+                (-self.f_in, -self.phase),
+            ]
         ]
 
-        X = 1 / 2 * self.amplitude * np.sum(np.array(Xi), axis=0)
+        X = self.amplitude / 2 * np.sum(Xi, axis=0)
 
         return X, m
 
@@ -165,7 +172,7 @@ class Signal:
             num=figure_name,
         )
 
-        # Congigure axes
+        # Configure axes
         axes["time"].set_title("Incoming signal with DFT waves")
         axes["magnitude"].set_title("DFT magnitude")
         axes["phase"].set_title("DFT phase")
@@ -178,7 +185,7 @@ class Signal:
             ylim=(-1.2, 1.2),
         )
 
-        for ax in [axes["magnitude"], axes["phase"]]:
+        for ax in (axes["magnitude"], axes["phase"]):
             ax.set(
                 xlabel="m",
                 xlim=n_range,
@@ -196,7 +203,7 @@ class Signal:
         axes["magnitude"].set_ylabel("Magnitude")
         axes["phase"].set_ylabel("Phase [deg]")
 
-        # Initialise graphse
+        # Initialise graphs
         graphs = {}
         (graphs["incoming"],) = axes["time"].plot(
             [],
@@ -257,6 +264,9 @@ class Signal:
             for ax in [axes["magnitude"], axes["phase"]]
         ]
 
+        graphs["dtft_legend"] = axes["magnitude"].legend()
+        graphs["dtft_legend"].set_visible(False)
+
         return fig, axes, graphs
 
     def update_graphs(self):
@@ -270,7 +280,8 @@ class Signal:
             self.s_in(self.n_interpolated),
         )
 
-        xp = self.partial_waves(self.n_interpolated)
+        X = self.dft()
+        xp = self.partial_waves(self.n_interpolated, X)
 
         self.graphs["marker"].set_data(
             self.n_interpolated,
@@ -285,7 +296,6 @@ class Signal:
 
         # Frequency domain
         # DFT bins
-        X = self.dft()
         self._display_stem_plot(
             self.graphs["magnitude"],
             y=np.abs(X),
@@ -300,6 +310,7 @@ class Signal:
             line.set_xdata([self.m, self.m])
 
         # DTFT curve
+        self.graphs["dtft_legend"].set_visible(self.show_dtft)
         if self.show_dtft:
             Xi, mi = self.dtft()
             self.graphs["dtft_magnitude"].set_data(
@@ -312,8 +323,6 @@ class Signal:
                 np.degrees(np.angle(Xi)),
             )
 
-            self.axes["magnitude"].legend()
-
         for graph in [
             self.graphs["dtft_magnitude"],
             self.graphs["dtft_phase"],
@@ -322,17 +331,17 @@ class Signal:
 
         self.fig.canvas.draw_idle()
 
-    def _display_stem_plot(self, graph, x=None, y=None, base=0):
+    def _display_stem_plot(self, graph, y, x=None, base=0):
         """Update values on a stem-plot.
 
         Parameters
         ----------
         graph : StemContainer
             Plot values returned from stem-command
-        x : 1D array of float
-            x-values
         y : 1D array of float
             y-values
+        x : 1D array of float
+            x-values
         """
         markerline, stemlines, baseline = graph
 
@@ -379,7 +388,7 @@ class Signal:
         slider_layout = {
             "continuous_update": True,
             "layout": ipywidgets.Layout(width="95%"),
-            "style": {"description_width": "120px"},
+            "style": {"description_width": "160px"},
         }
 
         text_layout = {
@@ -439,7 +448,7 @@ class Signal:
                 selected_coefficient_widget,
                 show_dtft_widget,
             ],
-            layout=ipywidgets.Layout(width="10%"),
+            layout=ipywidgets.Layout(width="25%"),
         )
         widget_line = ipywidgets.HBox(
             [

@@ -13,11 +13,12 @@ class SampledSpectra:
     All calculations and plotting routines are contained in this class
     """
 
-    def __init__(self, initialise_widgets=True):
+    def __init__(self, initialise_widgets=True, include_table=True):
 
         # Fixed parameters
         self.f_max = 3.4  # Max. frequency to plot
         self.n_positive_samples = 1000
+        self.include_table = include_table
 
         self.min_sample_rate = 0.4
         max_replica = int(np.ceil(2 * self.f_max / self.min_sample_rate))
@@ -136,7 +137,7 @@ class SampledSpectra:
         f_diff = f[mask] - self.f_centre
 
         s = np.zeros_like(f)
-        s[mask] = 0.5 + 0.25 * f_diff / self.bandwidth
+        s[mask] = 0.6 + 0.2 * f_diff / self.bandwidth
 
         return mirror_spectrum(s) + self.white_noise
 
@@ -191,36 +192,39 @@ class SampledSpectra:
             constrained_layout=True,
             num="Sampling - Repeated Spectra",
         )
+        graphs = {}
 
         n_subplots = 3
-        gs = GridSpec(n_subplots, 4, figure=fig)
-        axes = [fig.add_subplot(gs[k, 0:-1]) for k in range(n_subplots)]
-        graphs = {}
+        if self.include_table:
+            gs = GridSpec(n_subplots, 4, figure=fig)
+            axes = [fig.add_subplot(gs[k, 0:-1]) for k in range(n_subplots)]
+
+            # Axis and graph for textbox
+            ax_text = fig.add_subplot(gs[:-1, -1])
+            ax_text.set_axis_off()
+            graphs["text"] = ax_text.text(
+                0.05,
+                0.95,
+                "Sample rate table",
+                transform=ax_text.transAxes,
+                verticalalignment="top",
+                horizontalalignment="left",
+                bbox=dict(
+                    boxstyle="round,pad=0.6",
+                    facecolor=(0.95, 0.95, 0.95, 1.0),
+                    edgecolor="lightgray",
+                ),
+            )
+        else:
+            gs = GridSpec(n_subplots, 1, figure=fig)
+            axes = [fig.add_subplot(gs[k, :]) for k in range(n_subplots)]
 
         for ax in axes:
             ax.set(
                 xlim=(-self.f_max, self.f_max),
-                ylim=(0, 2.0),
+                ylim=(0, 1),
             )
             ax.axvline(x=0, **LINEFORMATS["gridline"])
-
-        # Axis for textbox
-        ax_text = fig.add_subplot(gs[:-1, -1])
-        ax_text.set_axis_off()
-
-        graphs["text"] = ax_text.text(
-            0.05,
-            0.95,
-            "Sample rate table",
-            transform=ax_text.transAxes,
-            verticalalignment="top",
-            horizontalalignment="left",
-            bbox=dict(
-                boxstyle="round,pad=0.6",
-                facecolor=(0.95, 0.95, 0.95, 1.0),
-                edgecolor="lightgray",
-            ),
-        )
 
         # Markers
         graphs["nyquist"] = [
@@ -232,15 +236,35 @@ class SampledSpectra:
             for ax in axes
         ]
 
+        y_span_markers = [0.4, 0.7]
         graphs["span_labels"] = [
             axes[0].text(
-                0, 0, "Span", ha="center", va="bottom", color=COLORS["marker"]
+                0,
+                y_pos,
+                "Span",
+                ha="center",
+                va="bottom",
+                color=COLORS["marker"],
             )
-            for _ in range(2)
+            for y_pos in y_span_markers
+        ]
+
+        fs_labels = ["$-f_s$", "$f_s$"]
+        graphs["fs_labels"] = [
+            axes[0].text(
+                0,
+                0.05,
+                fs_label,
+                ha="center",
+                va="bottom",
+                color=COLORS["sample_rate"],
+            )
+            for fs_label in fs_labels
         ]
 
         graphs["span_markers"] = [
-            axes[0].plot([], [], **LINEFORMATS["marker"])[0] for k in range(2)
+            axes[0].plot([-1, 1], [y_pos, y_pos], **LINEFORMATS["marker"])[0]
+            for y_pos in y_span_markers
         ]
 
         graphs["band_limits"] = [
@@ -299,7 +323,7 @@ class SampledSpectra:
             self.create_replicated_spectra()
         )
 
-        # Update Nyquist limits
+        # Update Sample rate markers
         for g in self.graphs["nyquist"]:
             g.set_x(-self.sample_rate / 2)
             g.set_width(self.sample_rate)
@@ -308,25 +332,22 @@ class SampledSpectra:
             for k, line in axis_lines:
                 line.set_xdata([k * self.sample_rate])
 
+        for txt, sign in zip(self.graphs["fs_labels"], [-1, 1]):
+            txt.set_x(sign * self.sample_rate)
+
         # Update frequency span markers
         span_xs = self.f_centre + np.array(
             [-self.bandwidth / 2, self.bandwidth / 2]
         )
-        span_ys = [1.0, 1.5]
         span_labels = [
             rf"$2f_c - B$={2*span_xs[0]:.2f}",
             rf"$2f_c + B$={2*span_xs[1]:.2f}",
         ]
 
-        for g, txt, x, y, label in zip(
-            self.graphs["span_markers"],
-            self.graphs["span_labels"],
-            span_xs,
-            span_ys,
-            span_labels,
-        ):
-            g.set_data([-x, x], [y, y])
-            txt.set_position((0, y))
+        for g, x in zip(self.graphs["span_markers"], span_xs):
+            g.set_xdata([-x, x])
+
+        for txt, label in zip(self.graphs["span_labels"], span_labels):
             txt.set_text(label)
 
         x_values = np.concatenate([span_xs, -span_xs])
@@ -347,7 +368,8 @@ class SampledSpectra:
         )
 
         # Update text-box with allowed sample rates
-        self.graphs["text"].set_text(self.text_allowed_sample_rates())
+        if self.include_table:
+            self.graphs["text"].set_text(self.text_allowed_sample_rates())
 
         self.fig.canvas.draw_idle()
 
